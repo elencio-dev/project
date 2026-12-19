@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -45,6 +47,25 @@ func parseRateBP(s string) (int, error) {
 	return int(f*100 + 0.5), nil
 }
 
+// trustedOrigins junta as origens configuradas (separadas por vírgula) com as
+// variantes de loopback quando o servidor escuta localmente, para que
+// localhost, 127.0.0.1 e [::1] funcionem de forma intermutável em desenvolvimento.
+func trustedOrigins(addr, extra string) []string {
+	var out []string
+	for _, o := range strings.Split(extra, ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			out = append(out, o)
+		}
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err == nil && (host == "" || host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "0.0.0.0") {
+		for _, h := range []string{"localhost", "127.0.0.1", "[::1]"} {
+			out = append(out, "http://"+h+":"+port)
+		}
+	}
+	return out
+}
+
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(log); err != nil {
@@ -67,7 +88,9 @@ func run(log *slog.Logger) error {
 	}
 	defer st.Close()
 
+	addr := env("DEVIDO_ADDR", "127.0.0.1:8080")
 	srv, err := web.New(st, web.Config{
+		TrustedOrigins:    trustedOrigins(addr, os.Getenv("DEVIDO_ALLOWED_ORIGINS")),
 		ReferenceRateBP:   rate,
 		AllowRegistration: envBool("DEVIDO_ALLOW_REGISTRATION", true),
 		SecureCookies:     envBool("DEVIDO_SECURE_COOKIES", true),
@@ -81,7 +104,7 @@ func run(log *slog.Logger) error {
 	}
 
 	httpSrv := &http.Server{
-		Addr:              env("DEVIDO_ADDR", "127.0.0.1:8080"),
+		Addr:              addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
