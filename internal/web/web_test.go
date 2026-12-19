@@ -333,3 +333,47 @@ func TestStaticServedWithoutNoStore(t *testing.T) {
 		t.Errorf("static: %d %q", r.StatusCode, r.Header.Get("Cache-Control"))
 	}
 }
+
+func postWith(t *testing.T, ts *httptest.Server, hdr map[string]string) int {
+	t.Helper()
+	req, _ := http.NewRequest("POST", ts.URL+"/login", strings.NewReader("email=a@b.pt&password=errada-errada"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	return r.StatusCode
+}
+
+func TestOriginPolicy(t *testing.T) {
+	ts := newTestServer(t, func(c *Config) { c.TrustedOrigins = []string{"https://elencio-dev.github.io"} })
+	cases := []struct {
+		name string
+		hdr  map[string]string
+		deny bool
+	}{
+		{"sem cabeçalhos (curl)", nil, false},
+		{"Sec-Fetch-Site same-origin mesmo com Host diferente (proxy)", map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "https://app.proxy.example"}, false},
+		{"Sec-Fetch-Site cross-site", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}, true},
+		{"Origin estranha sem Sec-Fetch-Site", map[string]string{"Origin": "https://evil.example"}, true},
+		{"origem confiável (GitHub Pages)", map[string]string{"Origin": "https://elencio-dev.github.io"}, false},
+	}
+	for _, c := range cases {
+		got := postWith(t, ts, c.hdr)
+		if (got == http.StatusForbidden) != c.deny {
+			t.Errorf("%s: status %d, deny=%v", c.name, got, c.deny)
+		}
+	}
+}
+
+func TestInvalidTrustedOriginRejectedAtStartup(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	defer st.Close()
+	if _, err := New(st, Config{TrustedOrigins: []string{"não é uma origem"}, BcryptCost: 4}); err == nil {
+		t.Error("esperava erro para origem inválida")
+	}
+}

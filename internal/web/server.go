@@ -6,12 +6,12 @@ import (
 	"crypto/subtle"
 	"embed"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"path"
 	"sync"
 	"time"
@@ -37,6 +37,7 @@ type Config struct {
 	SecureCookies     bool          // marca o cookie como Secure e envia HSTS (usar com HTTPS)
 	BcryptCost        int           // 0 = custo por omissão (12)
 	SessionTTL        time.Duration // 0 = 14 dias
+	TrustedOrigins    []string      // origens extra aceites em POSTs (ex.: https://app.exemplo.pt)
 	Now               func() time.Time
 	Logger            *slog.Logger
 }
@@ -111,7 +112,17 @@ func New(st *store.Store, cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /invoices/{id}/delete", s.auth(s.invoiceDelete))
 	mux.HandleFunc("GET /invoices/{id}/letter", s.auth(s.letter))
 
-	s.handler = s.logRequests(s.secure(s.sameOrigin(http.MaxBytesHandler(mux, maxBodyBytes))))
+	cop := http.NewCrossOriginProtection()
+	for _, o := range cfg.TrustedOrigins {
+		if err := cop.AddTrustedOrigin(o); err != nil {
+			return nil, fmt.Errorf("origem confiável inválida %q: %w", o, err)
+		}
+	}
+	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.cfg.Logger.Warn("pedido cross-origin recusado", "origin", r.Header.Get("Origin"), "host", r.Host, "sec_fetch_site", r.Header.Get("Sec-Fetch-Site"))
+		http.Error(w, fmt.Sprintf("Origem não permitida (Origin=%q, Host=%q). Se acede por outro endereço, defina DEVIDO_ALLOWED_ORIGINS.", r.Header.Get("Origin"), r.Host), http.StatusForbidden)
+	}))
+	s.handler = s.logRequests(s.secure(cop.Handler(http.MaxBytesHandler(mux, maxBodyBytes))))
 	return s, nil
 }
 
@@ -151,24 +162,6 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		}
 		if path.Dir(r.URL.Path) != "/static" {
 			h.Set("Cache-Control", "no-store")
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// sameOrigin recusa pedidos que alteram estado vindos de outra origem (defesa em profundidade contra CSRF).
-func (s *Server) sameOrigin(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet, http.MethodHead, http.MethodOptions:
-		default:
-			if o := r.Header.Get("Origin"); o != "" {
-				u, err := url.Parse(o)
-				if err != nil || u.Host != r.Host {
-					http.Error(w, "origem não permitida", http.StatusForbidden)
-					return
-				}
-			}
 		}
 		next.ServeHTTP(w, r)
 	})
