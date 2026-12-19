@@ -8,7 +8,7 @@ Modelo de ameaça resumido para um serviço público com contas e dados financei
 | Enumeração de contas | Mensagens genéricas no login/registo; hash falso para igualar tempo de resposta | `TestLoginAndLogout` |
 | Força bruta | Limite de 10 tentativas/min por IP em login e registo (429) | `TestLoginRateLimit` |
 | Roubo de sessão | Token de 256 bits, só o hash SHA-256 na BD; cookie `HttpOnly`, `SameSite=Lax`, `Secure` + HSTS em produção; expiração 14 dias | `TestSessionCookieFlags`, `TestTokenStoredHashedOnly` |
-| CSRF | Token por sessão em todos os POST autenticados (comparação em tempo constante) + verificação de `Origin` em qualquer POST | `TestCSRFRequiredOnPost`, `TestCrossOriginPostRejected` |
+| CSRF | Token por sessão em todos os POST autenticados (comparação em tempo constante) + `http.CrossOriginProtection` em qualquer POST (usa `Sec-Fetch-Site`, com *fallback* para `Origin`; origens extra só por `DEVIDO_ALLOWED_ORIGINS`) | `TestCSRFRequiredOnPost`, `TestCrossOriginPostRejected` |
 | XSS | `html/template` (escape automático), CSP `default-src 'self'` sem inline | `TestFullFlow…Escaping`, `TestSecurityHeaders` |
 | Clickjacking | `frame-ancestors 'none'`, `X-Frame-Options: DENY` | `TestSecurityHeaders` |
 | IDOR | Todas as consultas de faturas filtram por `user_id`; 404 para ids alheios | `TestUsersCannotAccessEachOthersInvoices`, `TestInvoiceCRUDAndOwnership` |
@@ -20,7 +20,7 @@ Modelo de ameaça resumido para um serviço público com contas e dados financei
 ## Responsabilidades do operador
 
 - Servir **apenas por HTTPS** (proxy reverso: Caddy, nginx…). Com `DEVIDO_SECURE_COOKIES=true`, sem HTTPS o login não funciona (por desenho).
-- O limitador usa `RemoteAddr`. Atrás de um proxy, todos os clientes aparecem com o IP do proxy: configure limitação no proxy ou evolua a aplicação para confiar em `X-Forwarded-For` de um proxy conhecido.
+- O limitador usa `RemoteAddr`. Atrás de um proxy, defina `DEVIDO_CLIENT_IP_HEADER` com o cabeçalho que **o proxy define e sobrescreve** (ex.: `Fly-Client-IP`); nunca use um cabeçalho que o cliente possa forjar.
 - Faça cópias de segurança do ficheiro SQLite (`DEVIDO_DB`) e proteja o volume.
 - RGPD: a aplicação guarda nome e e-mail dos utilizadores e nomes de clientes/valores das faturas. Defina base legal, política de retenção e processo de apagamento (a eliminação do utilizador em cascata está na BD, mas **ainda não há ecrã de eliminação de conta** — ver roadmap).
 

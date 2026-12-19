@@ -28,6 +28,11 @@ docker run --rm -p 8080:8080 -v devido-data:/data \
 
 Em produção, sirva **sempre por HTTPS** (proxy reverso) e deixe `DEVIDO_SECURE_COOKIES=true` (valor por omissão).
 
+## Publicar
+
+- **Site + calculadora grátis:** GitHub Pages (`site/`), publicado por GitHub Actions.
+- **Aplicação (Go + SQLite):** Docker / Fly.io — ver [docs/deploy.md](docs/deploy.md).
+
 ## Configuração
 
 | Variável | Omissão | Descrição |
@@ -37,6 +42,8 @@ Em produção, sirva **sempre por HTTPS** (proxy reverso) e deixe `DEVIDO_SECURE
 | `DEVIDO_REFERENCE_RATE` | `2.65` | Taxa de referência do BCE em %, a do semestre aplicável. **Mantenha-a atualizada** |
 | `DEVIDO_SECURE_COOKIES` | `true` | Cookie `Secure` + HSTS (exige HTTPS) |
 | `DEVIDO_ALLOW_REGISTRATION` | `true` | Permite criar contas novas |
+| `DEVIDO_ALLOWED_ORIGINS` | — | Origens extra aceites em POST (vírgulas), ex.: o site no GitHub Pages. Em desenvolvimento, `localhost`/`127.0.0.1`/`[::1]` já são aceites |
+| `DEVIDO_CLIENT_IP_HEADER` | — | Cabeçalho do proxy com o IP real (ex.: `Fly-Client-IP`), para o limite de tentativas |
 
 ## Como funciona o cálculo
 
@@ -47,6 +54,8 @@ Em produção, sirva **sempre por HTTPS** (proxy reverso) e deixe `DEVIDO_SECURE
 - [Pesquisa de mercado e escolha da ideia](docs/research.md)
 - [Arquitetura e decisões técnicas](docs/architecture.md)
 - [Segurança](docs/security.md)
+- [Design e UX](docs/design.md)
+- [Publicar](docs/deploy.md)
 - [Guia de utilização](docs/usage.md)
 - [Roadmap](docs/roadmap.md)
 - [Contribuir e fluxo Git](CONTRIBUTING.md)

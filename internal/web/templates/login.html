@@ -1,9 +1,11 @@
 {{define "content"}}
-<h1>Entrar</h1>
-<form method="post" action="/login" class="card">
-  <label>E-mail <input type="email" name="email" autocomplete="username" required maxlength="254"></label>
-  <label>Palavra-passe <input type="password" name="password" autocomplete="current-password" required maxlength="72"></label>
-  <button class="btn">Entrar</button>
-</form>
-{{if .Data}}<p class="muted">Ainda não tem conta? <a href="/register">Criar conta</a></p>{{end}}
+<div class="form-card">
+  <h1>Entrar</h1>
+  <form method="post" action="/login">
+    <label class="field"><span>E-mail</span><input type="email" name="email" autocomplete="username" required maxlength="254" autofocus></label>
+    <label class="field"><span>Palavra-passe</span><input type="password" name="password" autocomplete="current-password" required maxlength="72"></label>
+    <button class="btn block">Entrar</button>
+  </form>
+  {{if .Data}}<p class="muted small mt">Ainda não tem conta? <a href="/register">Criar conta grátis</a></p>{{end}}
+</div>
 {{end}}

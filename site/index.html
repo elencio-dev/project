@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Devido — calculadora de juros de mora e cobrança de faturas (UE)</title>
+<meta name="description" content="Calcule grátis os juros de mora e a indemnização de 40 € da Diretiva 2011/7/UE e gere a carta de cobrança certa em português ou inglês.">
+<meta property="og:title" content="Devido — receba o que lhe devem, com juros">
+<meta property="og:description" content="Calculadora gratuita de juros de mora (UE) e cartas de cobrança prontas.">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script src="config.js"></script>
+</head>
+<body>
+<a class="skip" href="#calculadora">Saltar para a calculadora</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#"><img src="favicon.svg" alt="" width="26" height="26">Devido</a>
+    <nav aria-label="Principal">
+      <a class="anchor" href="#calculadora">Calculadora</a>
+      <a class="anchor" href="#como-funciona">Como funciona</a>
+      <a class="anchor" href="#precos">Preços</a>
+      <a class="anchor" href="#faq">FAQ</a>
+      <a class="btn sm js-cta" href="https://github.com/elencio-dev/project" data-path="/register" data-app-text="Criar conta grátis" data-fallback-text="Ver no GitHub">Ver no GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <span class="eyebrow">Diretiva 2011/7/UE · juros de mora e 40 € de indemnização</span>
+      <h1>Receba o que lhe devem — <em>com os juros a que tem direito.</em></h1>
+      <p class="lead">Faturas em atraso custam dinheiro a quem trabalha por conta própria. O Devido calcula o que pode reclamar, diz-lhe em que estágio de cobrança está cada cliente e escreve a carta certa.</p>
+      <div class="cta-row">
+        <a class="btn big" href="#calculadora">Calcular grátis agora</a>
+        <a class="btn big ghost js-cta" href="https://github.com/elencio-dev/project" data-path="/register" data-app-text="Criar conta" data-fallback-text="Ver o projeto">Ver o projeto</a>
+      </div>
+      <p class="trust"><span>Sem registo para calcular</span><span>Funciona com qualquer faturação</span><span>Código aberto</span></p>
+    </div>
+    <div class="mock" aria-label="Exemplo de cálculo">
+      <span class="tag">Exemplo</span>
+      <div class="mock-row"><span>Fatura FT 2026/14 · 1.000,00 EUR</span><span class="badge late">Atraso de 29 dias</span></div>
+      <div class="mock-row"><span>Juros (10,65% ao ano)</span><b class="money">8,46 EUR</b></div>
+      <div class="mock-row"><span>Indemnização fixa</span><b class="money">40,00 EUR</b></div>
+      <div class="mock-total"><span>Total a cobrar</span><strong class="money">1.048,46 EUR</strong></div>
+      <div class="mock-letter">«… são devidos capital, juros de mora e indemnização por custos de cobrança, nos termos da Diretiva 2011/7/UE …»</div>
+    </div>
+  </div>
+</section>
+
+<section class="stats-strip" aria-label="Dados do mercado">
+  <div class="wrap">
+    <div class="fact"><b>62%</b><span>das empresas europeias já pagam tarde aos fornecedores porque os seus clientes lhes pagaram tarde. <a href="https://www.intrum.com/insights/publications/epr-2026/">Intrum, 2026</a></span></div>
+    <div class="fact"><b>60%</b><span>já exigem juros e compensação por atraso (eram 42% em 2021). <a href="https://www.intrum.com/insights/publications/epr-2026/">Intrum, 2026</a></span></div>
+    <div class="fact"><b>39%</b><span>das PME europeias têm dificuldades com atrasos de pagamento. <a href="https://futurium.ec.europa.eu/lv/node/17036">Eurobarómetro, 2025</a></span></div>
+  </div>
+</section>
+
+<section class="block alt" id="calculadora">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2>Quanto lhe devem, de facto?</h2>
+      <p>Calculadora gratuita, no seu navegador — nada é enviado para lado nenhum. Usa a regra da diretiva: taxa de referência do BCE + 8 pontos percentuais, juros simples, mais 40 € de indemnização fixa.</p>
+    </div>
+    <div class="calc">
+      <form id="calc-form" novalidate>
+        <label class="field"><span>Valor da fatura (EUR)</span><input id="c-amount" inputmode="decimal" value="1000,00" autocomplete="off"></label>
+        <div class="grid2">
+          <label class="field"><span>Data de vencimento</span><input id="c-due" type="date"></label>
+          <label class="field"><span>Calcular até</span><input id="c-asof" type="date"></label>
+        </div>
+        <label class="field"><span>Taxa de referência do BCE (%)</span><input id="c-rate" inputmode="decimal" value="2,65"><small>Use a taxa em vigor a 1 jan/1 jul do semestre. Confirme em <a href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/key_ecb_interest_rates/html/index.en.html">ecb.europa.eu</a>.</small></label>
+        <p id="c-error" class="alert" role="alert" hidden></p>
+      </form>
+      <div class="calc-out" aria-live="polite">
+        <span class="muted small">Total que pode reclamar</span>
+        <div class="big money" id="o-total">—</div>
+        <dl>
+          <dt>Dias de atraso</dt><dd id="o-days">—</dd>
+          <dt>Taxa anual aplicada</dt><dd id="o-rate">—</dd>
+          <dt>Juros de mora</dt><dd class="money" id="o-interest">—</dd>
+          <dt>Indemnização fixa</dt><dd class="money" id="o-comp">—</dd>
+        </dl>
+        <p class="small" id="o-stage"></p>
+        <a class="btn js-cta" href="https://github.com/elencio-dev/project" data-path="/register" data-app-text="Gerar a carta de cobrança" data-fallback-text="Ver o projeto no GitHub">Ver o projeto no GitHub</a>
+      </div>
+    </div>
+    <p class="muted small">Só para transações comerciais entre empresas/profissionais (não consumidores). Cada Estado-Membro pode ter regras de taxa e prazo diferentes. Isto não é aconselhamento jurídico.</p>
+  </div>
+</section>
+
+<section class="block" id="como-funciona">
+  <div class="wrap">
+    <div class="sec-head"><h2>Do atraso ao dinheiro, em três passos</h2></div>
+    <div class="steps">
+      <div class="step"><h3>Registe a fatura</h3><p class="muted">Número, cliente, valor e vencimento. Sem integrações obrigatórias com Xero ou QuickBooks.</p></div>
+      <div class="step"><h3>Veja o que pode reclamar</h3><p class="muted">Juros e indemnização calculados ao cêntimo, atualizados todos os dias, e o estágio de cobrança sugerido.</p></div>
+      <div class="step"><h3>Envie a carta certa</h3><p class="muted">Lembrete cordial, aviso firme ou interpelação formal — em português ou inglês, prontos a copiar para o seu e-mail.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="block alt">
+  <div class="wrap">
+    <div class="sec-head"><h2>Feito para quem fatura sozinho</h2></div>
+    <div class="features">
+      <div class="feature"><div class="ic" aria-hidden="true">🎯</div><h3>Tom escalonado</h3><p class="muted">Cobre sem estragar a relação: começa cordial e só endurece quando é preciso.</p></div>
+      <div class="feature"><div class="ic" aria-hidden="true">🧮</div><h3>Aritmética exata</h3><p class="muted">Valores em cêntimos inteiros, nunca vírgula flutuante. Os testes validam as mesmas contas em Go e em JavaScript.</p></div>
+      <div class="feature"><div class="ic" aria-hidden="true">🔒</div><h3>Seguro por desenho</h3><p class="muted">Sessões, proteção CSRF, CSP estrita e isolamento entre contas. Código aberto e auditável.</p></div>
+      <div class="feature"><div class="ic" aria-hidden="true">📦</div><h3>Seus dados, sua infraestrutura</h3><p class="muted">Um único binário com SQLite. Pode alojá-lo você mesmo.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="precos">
+  <div class="wrap">
+    <div class="sec-head"><h2>Preços previstos</h2><p>Ainda em fase de validação — estes valores são uma hipótese, não uma oferta. Concorrentes na categoria cobram a partir de cerca de US$69 a US$259 por mês.</p></div>
+    <div class="pricing">
+      <div class="plan"><h3>Grátis</h3><div class="price">0 €</div><ul><li>Até 5 faturas ativas</li><li>Cálculo de juros e indemnização</li><li>Cartas PT/EN</li></ul></div>
+      <div class="plan pop"><h3>Pro <span class="badge ok">em breve</span></h3><div class="price">≈ 9–15 €<span class="muted small"> /mês</span></div><ul><li>Faturas ilimitadas</li><li>Envio automático (D+1, D+7, D+21)</li><li>Importação CSV / SAF-T</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="faq">
+  <div class="wrap">
+    <div class="sec-head"><h2>Perguntas frequentes</h2></div>
+    <details><summary>Isto é aconselhamento jurídico?</summary><p>Não. É uma ferramenta de cálculo e de modelos de carta. A diretiva é transposta de forma diferente em cada país — confirme sempre a lei nacional e o seu contrato.</p></details>
+    <details><summary>Aplica-se a clientes particulares (consumidores)?</summary><p>Não. A Diretiva 2011/7/UE trata de transações comerciais entre empresas e entre empresas e entidades públicas.</p></details>
+    <details><summary>Que taxa de referência devo usar?</summary><p>A taxa das operações principais de refinanciamento do BCE em vigor a 1 de janeiro ou 1 de julho do semestre do atraso (regra comum nos Estados-Membros; verifique a do seu país).</p></details>
+    <details><summary>Sou obrigado a cobrar juros?</summary><p>Não. O credor decide se reclama juros e indemnização — a diretiva dá-lhe o direito, não a obrigação. Muitos preferem começar pelo lembrete cordial.</p></details>
+    <details><summary>Os meus dados vão para algum servidor?</summary><p>A calculadora desta página corre inteiramente no seu navegador. A aplicação completa guarda as suas faturas na base de dados da instalação que escolher.</p></details>
+  </div>
+</section>
+
+<section class="block">
+  <div class="wrap">
+    <div class="cta-band">
+      <h2>Pare de perseguir pagamentos. Comece a cobrar.</h2>
+      <p>Experimente a calculadora ou veja o código — é aberto.</p>
+      <a class="btn big js-cta" href="https://github.com/elencio-dev/project" data-path="/register" data-app-text="Criar conta grátis" data-fallback-text="Ver o projeto no GitHub">Ver o projeto no GitHub</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site"><div class="wrap">
+  <span>© Devido · Não constitui aconselhamento jurídico.</span>
+  <span><a href="https://github.com/elencio-dev/project">GitHub</a> · <a href="https://github.com/elencio-dev/project/blob/main/docs/research.md">Pesquisa e fontes</a></span>
+</div></footer>
+<script src="calc.js"></script>
+<script src="site.js"></script>
+</body>
+</html>

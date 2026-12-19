@@ -141,7 +141,7 @@ func TestFullFlowOverdueInterestAndEscaping(t *testing.T) {
 	addInvoice(t, c, ts, "FT 1", "2026-01-31") // vencida há 29 dias em 2026-03-01 -> 1000 EUR * 10,65% * 29/365 = 8,46
 	r, _ := c.Get(ts.URL + "/invoices")
 	html := body(t, r)
-	for _, want := range []string{"FT 1", "Em atraso há 29 dia(s)", "8,46 EUR", "1.048,46 EUR", "Interpelação formal"} {
+	for _, want := range []string{"FT 1", "Atraso de 29 dia(s)", "8,46 EUR", "1.048,46 EUR", "Interpelação formal"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("dashboard sem %q", want)
 		}
@@ -375,5 +375,117 @@ func TestInvalidTrustedOriginRejectedAtStartup(t *testing.T) {
 	defer st.Close()
 	if _, err := New(st, Config{TrustedOrigins: []string{"não é uma origem"}, BcryptCost: 4}); err == nil {
 		t.Error("esperava erro para origem inválida")
+	}
+}
+
+func TestTemplatesHaveNoInlineStyles(t *testing.T) {
+	entries, err := templateFS.ReadDir("templates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		b, _ := templateFS.ReadFile("templates/" + e.Name())
+		if regexp.MustCompile(`\sstyle\s*=`).Match(b) {
+			t.Errorf("%s: atributo style inline viola a CSP (use classes)", e.Name())
+		}
+		if regexp.MustCompile(`<script[^>]*>[^<]`).Match(b) {
+			t.Errorf("%s: script inline viola a CSP", e.Name())
+		}
+	}
+}
+
+func TestDemoDataFiltersAndFlash(t *testing.T) {
+	ts := newTestServer(t, nil)
+	c := client(t)
+	register(t, c, ts, "ana@example.com")
+	r, _ := c.Get(ts.URL + "/invoices")
+	if h := body(t, r); !strings.Contains(h, "Ver com dados de exemplo") || !strings.Contains(h, "Ainda não tem faturas") {
+		t.Error("estado vazio sem convite para dados de exemplo")
+	}
+	tok := csrfToken(t, c, ts)
+	r, _ = c.PostForm(ts.URL+"/invoices/demo", url.Values{"csrf": {tok}})
+	if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/invoices?m=demo" {
+		t.Fatalf("demo: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	// segunda vez não duplica
+	_, _ = c.PostForm(ts.URL+"/invoices/demo", url.Values{"csrf": {tok}})
+	r, _ = c.Get(ts.URL + "/invoices?m=demo")
+	all := body(t, r)
+	if strings.Count(all, "<small>EXEMPLO-00") != 3 || !strings.Contains(all, "faturas de exemplo") {
+		t.Errorf("demo devia criar exatamente 3 faturas e mostrar mensagem")
+	}
+	r, _ = c.Get(ts.URL + "/invoices?f=late")
+	late := body(t, r)
+	if !strings.Contains(late, "EXEMPLO-001") || !strings.Contains(late, "EXEMPLO-002") || strings.Contains(late, "EXEMPLO-003") {
+		t.Error("filtro 'late' devia mostrar só as duas em atraso")
+	}
+	r, _ = c.Get(ts.URL + "/invoices?f=open")
+	if open := body(t, r); !strings.Contains(open, "EXEMPLO-003") || strings.Contains(open, "EXEMPLO-001") {
+		t.Error("filtro 'open' devia mostrar só a que ainda vai vencer")
+	}
+	r, _ = c.Get(ts.URL + "/invoices?f=paid")
+	if !strings.Contains(body(t, r), "Nenhuma fatura neste filtro") {
+		t.Error("filtro 'paid' vazio devia explicar")
+	}
+	r, _ = c.Get(ts.URL + "/invoices?f=%27%3Cscript%3E")
+	if strings.Contains(body(t, r), "<script>") {
+		t.Error("filtro inválido deve ser ignorado")
+	}
+}
+
+func TestLetterStageAndMailto(t *testing.T) {
+	ts := newTestServer(t, nil)
+	c := client(t)
+	register(t, c, ts, "ana@example.com")
+	addInvoice(t, c, ts, "FT 9", "2026-01-31") // 29 dias -> formal
+	r, _ := c.Get(ts.URL + "/invoices/1/letter")
+	h := body(t, r)
+	if !strings.Contains(h, `class="now" aria-current="step">Interpelação formal`) || !strings.Contains(h, `class="done">Lembrete cordial`) {
+		t.Error("stepper de estágios incorreto")
+	}
+	if !strings.Contains(h, "mailto:?subject=Interpela") || !strings.Contains(h, "&amp;body=") {
+		t.Errorf("link mailto em falta")
+	}
+	// não vencida: aviso em vez do stepper
+	addInvoice(t, c, ts, "FT 10", "2026-06-30")
+	r, _ = c.Get(ts.URL + "/invoices/2/letter")
+	if h := body(t, r); !strings.Contains(h, "ainda não venceu") || strings.Contains(h, "stepper") {
+		t.Error("fatura não vencida deve mostrar aviso")
+	}
+}
+
+func TestMailtoLink(t *testing.T) {
+	got := mailtoLink("Assunto: Olá mundo\n\nCorpo & mais\nlinha 2")
+	want := "mailto:?subject=Ol%C3%A1%20mundo&body=Corpo%20%26%20mais%0Alinha%202"
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestRateLimitUsesTrustedClientIPHeader(t *testing.T) {
+	ts := newTestServer(t, func(c *Config) { c.ClientIPHeader = "Fly-Client-IP" })
+	send := func(ip string) int {
+		req, _ := http.NewRequest("POST", ts.URL+"/login", strings.NewReader("email=a@b.pt&password=errada-errada"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Fly-Client-IP", ip)
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		return r.StatusCode
+	}
+	for i := 0; i < 10; i++ {
+		send("203.0.113.7")
+	}
+	if got := send("203.0.113.7"); got != http.StatusTooManyRequests {
+		t.Errorf("mesmo IP devia estar limitado, got %d", got)
+	}
+	if got := send("203.0.113.8"); got == http.StatusTooManyRequests {
+		t.Errorf("outro IP não devia estar limitado")
+	}
+	// valor inválido no cabeçalho é ignorado (cai para RemoteAddr)
+	if got := send("não-é-ip"); got == http.StatusForbidden {
+		t.Errorf("cabeçalho inválido não devia causar 403")
 	}
 }
