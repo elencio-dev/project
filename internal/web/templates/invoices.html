@@ -1,34 +1,56 @@
 {{define "content"}}
-<h1>Faturas</h1>
-<section class="stats">
-  <div><span>Por receber</span><strong>{{.Data.Outstanding}}</strong></div>
-  <div><span>Em atraso</span><strong>{{.Data.OverdueCount}}</strong></div>
-  <div><span>Juros acumulados</span><strong>{{.Data.Interest}}</strong></div>
-  <div><span>Indemnização fixa</span><strong>{{.Data.Compensation}}</strong></div>
-  <div class="hl"><span>Total reclamável</span><strong>{{.Data.Claimable}}</strong></div>
+<div class="page-head">
+  <h1>Faturas</h1>
+  <a class="btn" href="/invoices/new">+ Nova fatura</a>
+</div>
+{{if .Data.Empty}}
+<div class="empty">
+  <div class="ic" aria-hidden="true">🧾</div>
+  <h2>Ainda não tem faturas</h2>
+  <p class="muted">Adicione a primeira para ver os juros e a carta de cobrança. Prefere ver primeiro como funciona?</p>
+  <div class="cta-row">
+    <a class="btn" href="/invoices/new">Adicionar fatura</a>
+    <form method="post" action="/invoices/demo" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn ghost">Ver com dados de exemplo</button></form>
+  </div>
+</div>
+{{else}}
+<section class="stats" aria-label="Resumo">
+  <div class="stat hero-stat"><span>Total reclamável hoje</span><strong class="money">{{.Data.Claimable}}</strong><small>capital + juros + indemnização</small></div>
+  <div class="stat"><span>Por receber</span><strong class="money">{{.Data.Outstanding}}</strong></div>
+  <div class="stat late"><span>Em atraso</span><strong>{{.Data.OverdueCount}}</strong><small>fatura(s)</small></div>
+  <div class="stat"><span>Juros + indemnização</span><strong class="money">{{.Data.Interest}}</strong><small>+ {{.Data.Compensation}}</small></div>
 </section>
-<p class="muted">Taxa de mora: {{.Data.Rate.Annual}} ao ano (referência {{.Data.Rate.Reference}} + 8 p.p.).</p>
+<p class="muted small">Taxa de mora aplicada: <b>{{.Data.Rate.Annual}}</b> ao ano (referência BCE {{.Data.Rate.Reference}} + 8 p.p.).</p>
+<nav class="filters" aria-label="Filtrar faturas">
+  <a href="/invoices"{{if eq .Data.Filter ""}} aria-current="true"{{end}}>Todas <span class="n">{{.Data.Counts.All}}</span></a>
+  <a href="/invoices?f=late"{{if eq .Data.Filter "late"}} aria-current="true"{{end}}>Em atraso <span class="n">{{.Data.Counts.Late}}</span></a>
+  <a href="/invoices?f=open"{{if eq .Data.Filter "open"}} aria-current="true"{{end}}>A vencer <span class="n">{{.Data.Counts.Open}}</span></a>
+  <a href="/invoices?f=paid"{{if eq .Data.Filter "paid"}} aria-current="true"{{end}}>Pagas <span class="n">{{.Data.Counts.Paid}}</span></a>
+</nav>
 {{if .Data.Rows}}
-<div class="scroll">
+<div class="table-wrap">
 <table>
-<thead><tr><th>Fatura</th><th>Cliente</th><th>Valor</th><th>Vencimento</th><th>Estado</th><th>Juros</th><th>Total a cobrar</th><th>Ação sugerida</th><th></th></tr></thead>
+<thead><tr><th>Cliente</th><th>Vencimento</th><th>Estado e próximo passo</th><th class="r">Valor</th><th class="r">Total a cobrar</th><th></th></tr></thead>
 <tbody>
 {{range .Data.Rows}}
-<tr>
-  <td>{{.Number}}</td><td>{{.Client}}</td><td>{{.Amount}}</td><td>{{.DueDate}}</td>
-  <td><span class="pill {{.StatusClass}}">{{.Status}}</span></td>
-  <td>{{.Interest}}</td><td>{{.Total}}</td><td>{{.Stage}}</td>
-  <td class="actions">
+<tr class="is-{{.Kind}}">
+  <td data-label="Cliente" class="cell-main"><b>{{.Client}}</b><small>{{.Number}}</small></td>
+  <td data-label="Vencimento" class="money">{{.DueDate}}</td>
+  <td data-label="Estado" class="cell-state"><span class="badge {{.Kind}}">{{.Status}}</span>{{if not .Paid}}{{if .Stage}}{{if ne .Stage "—"}}<small class="stage">{{.Stage}}</small>{{end}}{{end}}{{end}}</td>
+  <td data-label="Valor" class="r money">{{.Amount}}</td>
+  <td data-label="Total a cobrar" class="r money">{{if .Paid}}—{{else}}<b>{{.Total}}</b>{{end}}</td>
+  <td class="cell-actions"><div class="row-actions">
     {{if not .Paid}}
-    <a href="/invoices/{{.ID}}/letter">Carta</a>
-    <form method="post" action="/invoices/{{.ID}}/paid" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="link">Marcar paga</button></form>
+      <a class="btn sm {{if eq .Kind "late"}}{{else}}secondary{{end}}" href="/invoices/{{.ID}}/letter">{{if eq .Kind "late"}}Cobrar{{else}}Ver carta{{end}}</a>
+      <form method="post" action="/invoices/{{.ID}}/paid" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm ghost" title="Marcar como paga" aria-label="Marcar fatura {{.Number}} como paga">✓ Paga</button></form>
     {{end}}
-    <form method="post" action="/invoices/{{.ID}}/delete" class="inline" data-confirm="Apagar esta fatura?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="link danger">Apagar</button></form>
-  </td>
+    <form method="post" action="/invoices/{{.ID}}/delete" class="inline" data-confirm="Apagar esta fatura? Esta ação não pode ser desfeita."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm danger-ghost" title="Apagar" aria-label="Apagar fatura {{.Number}}">🗑</button></form>
+  </div></td>
 </tr>
 {{end}}
 </tbody></table></div>
 {{else}}
-<p class="card">Ainda não tem faturas. <a href="/invoices/new">Adicione a primeira.</a></p>
+<div class="empty"><p class="muted m0">Nenhuma fatura neste filtro.</p></div>
+{{end}}
 {{end}}
 {{end}}

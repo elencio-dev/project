@@ -1,7 +1,21 @@
 {{define "content"}}
-<h1>Carta — fatura {{.Data.Invoice}}</h1>
-<p class="muted">Estágio sugerido: <strong>{{.Data.Stage}}</strong> ·
-  <a href="?lang=pt">Português</a> · <a href="?lang=en">English</a></p>
-<textarea id="letter" class="letter" readonly rows="18">{{.Data.Text}}</textarea>
-<p><button class="btn" id="copy" type="button">Copiar texto</button> <a class="btn secondary" href="/invoices">Voltar</a></p>
+<div class="page-head">
+  <div><h1>Carta de cobrança</h1><p class="muted m0">{{.Data.Client}} · fatura {{.Data.Invoice}}</p></div>
+  <a class="btn ghost" href="/invoices">← Voltar às faturas</a>
+</div>
+{{if .Data.NotDue}}
+<p class="toast" role="status">Esta fatura ainda não venceu — é só um lembrete antecipado. Os juros só contam depois do vencimento.</p>
+{{else}}
+<div class="summary-line"><span>Atraso: <b>{{.Data.Days}} dia(s)</b></span><span>Total a cobrar: <b class="money">{{.Data.Total}}</b></span></div>
+<ol class="stepper" aria-label="Estágio de cobrança">
+  {{range .Data.Steps}}<li class="{{.State}}"{{if eq .State "now"}} aria-current="step"{{end}}>{{.Label}}</li>{{end}}
+</ol>
+{{end}}
+<p><span class="segmented" role="group" aria-label="Idioma"><a href="?lang=pt"{{if eq .Data.Lang "pt"}} aria-current="true"{{end}}>Português</a><a href="?lang=en"{{if eq .Data.Lang "en"}} aria-current="true"{{end}}>English</a></span></p>
+<textarea id="letter" class="letter" readonly aria-label="Texto da carta">{{.Data.Text}}</textarea>
+<div class="cta-row">
+  <button class="btn" id="copy" type="button">Copiar texto</button>
+  <a class="btn secondary" href="{{.Data.Mailto}}">Abrir no meu e-mail</a>
+</div>
+<p class="muted small">Reveja o texto antes de enviar. Os juros e a indemnização aplicam-se a transações entre empresas/profissionais.</p>
 {{end}}

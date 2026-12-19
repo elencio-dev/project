@@ -1,12 +1,23 @@
 {{define "content"}}
-<h1>Nova fatura</h1>
-<form method="post" action="/invoices/new" class="card">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label>Número <input name="number" value="{{.Data.Number}}" required maxlength="40"></label>
-  <label>Cliente <input name="client" value="{{.Data.Client}}" required maxlength="120"></label>
-  <label>Valor em EUR (ex.: 1234,56) <input name="amount" value="{{.Data.Amount}}" required inputmode="decimal"></label>
-  <label>Data de emissão <input type="date" name="issue" value="{{.Data.Issue}}" required></label>
-  <label>Data de vencimento <input type="date" name="due" value="{{.Data.Due}}" required></label>
-  <button class="btn">Guardar</button>
-</form>
+<div class="form-card">
+  <h1>Nova fatura</h1>
+  <form method="post" action="/invoices/new">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="grid2">
+      <label class="field"><span>Número</span><input name="number" value="{{.Data.Number}}" required maxlength="40" placeholder="FT 2026/14" autofocus></label>
+      <label class="field"><span>Valor (EUR)</span><input name="amount" value="{{.Data.Amount}}" required inputmode="decimal" placeholder="1234,56"></label>
+    </div>
+    <label class="field"><span>Cliente</span><input name="client" value="{{.Data.Client}}" required maxlength="120" placeholder="Nome da empresa"></label>
+    <div class="grid2">
+      <label class="field"><span>Emissão</span><input type="date" id="issue" name="issue" value="{{.Data.Issue}}" required></label>
+      <label class="field"><span>Vencimento</span><input type="date" id="due" name="due" value="{{.Data.Due}}" required></label>
+    </div>
+    <div class="presets" aria-label="Prazos rápidos"><span class="muted small">Prazo:</span>
+      <button type="button" class="chip-btn" data-days="15">15 dias</button>
+      <button type="button" class="chip-btn" data-days="30">30 dias</button>
+      <button type="button" class="chip-btn" data-days="60">60 dias</button>
+    </div>
+    <div class="actions-row"><button class="btn">Guardar fatura</button> <a class="btn ghost" href="/invoices">Cancelar</a></div>
+  </form>
+</div>
 {{end}}

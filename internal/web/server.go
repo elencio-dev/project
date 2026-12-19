@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,6 +39,7 @@ type Config struct {
 	BcryptCost        int           // 0 = custo por omissão (12)
 	SessionTTL        time.Duration // 0 = 14 dias
 	TrustedOrigins    []string      // origens extra aceites em POSTs (ex.: https://app.exemplo.pt)
+	ClientIPHeader    string        // cabeçalho do proxy com o IP real (ex.: Fly-Client-IP); vazio = RemoteAddr
 	Now               func() time.Time
 	Logger            *slog.Logger
 }
@@ -108,6 +110,7 @@ func New(st *store.Store, cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /invoices", s.auth(s.dashboard))
 	mux.HandleFunc("GET /invoices/new", s.auth(s.invoiceForm))
 	mux.HandleFunc("POST /invoices/new", s.auth(s.invoiceCreate))
+	mux.HandleFunc("POST /invoices/demo", s.auth(s.invoiceDemo))
 	mux.HandleFunc("POST /invoices/{id}/paid", s.auth(s.invoicePaid))
 	mux.HandleFunc("POST /invoices/{id}/delete", s.auth(s.invoiceDelete))
 	mux.HandleFunc("GET /invoices/{id}/letter", s.auth(s.letter))
@@ -247,7 +250,14 @@ func (l *rateLimiter) allow(key string, now time.Time) bool {
 	return true
 }
 
-func clientIP(r *http.Request) string {
+// clientIP devolve o IP do cliente. O cabeçalho configurado só deve ser usado
+// quando o servidor está atrás de um proxy que o define (e sobrescreve o valor do cliente).
+func (s *Server) clientIP(r *http.Request) string {
+	if h := s.cfg.ClientIPHeader; h != "" {
+		if v := strings.TrimSpace(strings.Split(r.Header.Get(h), ",")[0]); net.ParseIP(v) != nil {
+			return v
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
@@ -258,12 +268,13 @@ func clientIP(r *http.Request) string {
 // ---------- renderização ----------
 
 type page struct {
-	Title string
-	User  *store.User
-	CSRF  string
-	Error string
-	Flash string
-	Data  any
+	Title  string
+	Active string
+	User   *store.User
+	CSRF   string
+	Error  string
+	Flash  string
+	Data   any
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, status int, p page) {

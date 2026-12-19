@@ -6,6 +6,8 @@ internal/latepay      regras da diretiva: juros, indemnização, estágios (puro
 internal/letters      modelos de cartas PT/EN por estágio
 internal/store        SQLite: utilizadores, sessões, faturas (consultas parametrizadas)
 internal/web          HTTP: rotas, middleware de segurança, templates e estáticos embutidos
+                      (static/calc.js é a versão JS do cálculo, testada contra os mesmos vetores do Go)
+site/                 landing estática + calculadora (GitHub Pages)
 ```
 
 ## Decisões e porquê
@@ -46,8 +48,9 @@ internal/web          HTTP: rotas, middleware de segurança, templates e estáti
 | GET | `/`, `/login`, `/register` | não | páginas públicas |
 | POST | `/login`, `/register` | não | autenticação (limite de tentativas por IP) |
 | POST | `/logout` | sim + CSRF | termina a sessão |
-| GET | `/invoices`, `/invoices/new` | sim | painel e formulário |
+| GET | `/invoices?f=late\|open\|paid`, `/invoices/new` | sim | painel (com filtros) e formulário |
 | POST | `/invoices/new` | sim + CSRF | cria fatura |
+| POST | `/invoices/demo` | sim + CSRF | cria 3 faturas de exemplo (só se a conta estiver vazia) |
 | POST | `/invoices/{id}/paid` · `/delete` | sim + CSRF | só sobre faturas do próprio utilizador |
 | GET | `/invoices/{id}/letter?lang=pt\|en` | sim | carta do estágio atual |
 | GET | `/healthz` | não | verificação de saúde (ping à BD) |

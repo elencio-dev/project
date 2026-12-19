@@ -1,29 +1,36 @@
 {{define "base"}}<!doctype html>
-<html lang="pt">
+<html lang="pt-PT">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
+<meta name="description" content="Cobre faturas em atraso com os juros de mora e a indemnização da Diretiva 2011/7/UE. Cartas prontas em português e inglês.">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
+<a class="skip" href="#conteudo">Saltar para o conteúdo</a>
 <header class="top">
-  <a class="brand" href="/">Devido</a>
-  <nav>
-    {{if .User}}
-      <a href="/invoices">Faturas</a>
-      <a href="/invoices/new">Nova fatura</a>
-      <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sair ({{.User.Name}})</button></form>
-    {{else}}
-      <a href="/login">Entrar</a>
-    {{end}}
-  </nav>
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/static/favicon.svg" alt="" width="26" height="26">Devido</a>
+    <nav aria-label="Principal">
+      {{if .User}}
+        <a href="/invoices"{{if eq .Active "invoices"}} aria-current="page"{{end}}>Faturas</a>
+        <a href="/invoices/new"{{if eq .Active "new"}} aria-current="page"{{end}}>Nova fatura</a>
+        <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link" title="Terminar sessão">Sair · {{.User.Name}}</button></form>
+      {{else}}
+        <a href="/login"{{if eq .Active "login"}} aria-current="page"{{end}}>Entrar</a>
+        <a class="btn sm" href="/register">Criar conta</a>
+      {{end}}
+    </nav>
+  </div>
 </header>
-<main>
+<main id="conteudo" class="app"><div class="wrap">
 {{if .Error}}<p class="alert" role="alert">{{.Error}}</p>{{end}}
+{{if .Flash}}<p class="toast" role="status">{{.Flash}}</p>{{end}}
 {{template "content" .}}
-</main>
-<footer>Devido não é aconselhamento jurídico. Confirme as taxas e prazos na legislação do seu país.</footer>
+</div></main>
+<footer class="site"><div class="wrap"><span>Devido não é aconselhamento jurídico. Confirme as taxas e prazos na legislação do seu país.</span><span><a href="https://github.com/elencio-dev/project">Código no GitHub</a></span></div></footer>
 <script src="/static/app.js"></script>
 </body>
 </html>{{end}}

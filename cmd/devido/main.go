@@ -91,6 +91,7 @@ func run(log *slog.Logger) error {
 	addr := env("DEVIDO_ADDR", "127.0.0.1:8080")
 	srv, err := web.New(st, web.Config{
 		TrustedOrigins:    trustedOrigins(addr, os.Getenv("DEVIDO_ALLOWED_ORIGINS")),
+		ClientIPHeader:    os.Getenv("DEVIDO_CLIENT_IP_HEADER"),
 		ReferenceRateBP:   rate,
 		AllowRegistration: envBool("DEVIDO_ALLOW_REGISTRATION", true),
 		SecureCookies:     envBool("DEVIDO_SECURE_COOKIES", true),

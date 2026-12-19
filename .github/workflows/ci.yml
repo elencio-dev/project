@@ -15,6 +15,13 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: test -z "$(gofmt -l .)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Calculadora JS (paridade com o Go)
+        run: node --test internal/web/static/calc.test.js
+      - name: Site estático
+        run: scripts/build-site.sh
       - run: go vet ./...
       - run: go test -race -count=1 -coverprofile=coverage.out ./...
       - run: go build ./...

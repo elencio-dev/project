@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +28,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/invoices", http.StatusSeeOther)
 		return
 	}
-	s.render(w, "home.html", http.StatusOK, page{Title: "Devido — cobre o que lhe devem", Data: s.rateInfo()})
+	s.render(w, "home.html", http.StatusOK, page{Title: "Devido — cobre o que lhe devem", Active: "home", Data: s.rateInfo()})
 }
 
 type rateData struct{ Annual, Reference string }
@@ -62,7 +63,7 @@ func (s *Server) registerSubmit(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !s.limiter.allow("reg:"+clientIP(r), s.cfg.Now()) {
+	if !s.limiter.allow("reg:"+s.clientIP(r), s.cfg.Now()) {
 		http.Error(w, "demasiadas tentativas; tente mais tarde", http.StatusTooManyRequests)
 		return
 	}
@@ -115,11 +116,11 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int
 }
 
 func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "login.html", http.StatusOK, page{Title: "Entrar", Data: s.cfg.AllowRegistration})
+	s.render(w, "login.html", http.StatusOK, page{Title: "Entrar", Active: "login", Data: s.cfg.AllowRegistration})
 }
 
 func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
-	if !s.limiter.allow("login:"+clientIP(r), s.cfg.Now()) {
+	if !s.limiter.allow("login:"+s.clientIP(r), s.cfg.Now()) {
 		http.Error(w, "demasiadas tentativas; tente mais tarde", http.StatusTooManyRequests)
 		return
 	}
@@ -154,17 +155,22 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ *store.Session
 type invoiceView struct {
 	ID                              int64
 	Number, Client, Amount, DueDate string
-	Status, StatusClass, Stage      string
+	Kind, Status, Stage             string // Kind: late | soon | ok | paid
 	Days                            int
 	Interest, Compensation, Total   string
 	Paid                            bool
 }
 
+type counts struct{ All, Late, Open, Paid int }
+
 type dashboard struct {
 	Rows                                           []invoiceView
+	Filter                                         string
+	Counts                                         counts
 	Outstanding, Interest, Compensation, Claimable string
 	OverdueCount                                   int
 	Rate                                           rateData
+	Empty                                          bool
 }
 
 var stageLabel = map[latepay.Stage]string{
@@ -172,6 +178,13 @@ var stageLabel = map[latepay.Stage]string{
 	latepay.StageFriendly: "Lembrete cordial",
 	latepay.StageFirm:     "Aviso firme",
 	latepay.StageFormal:   "Interpelação formal",
+}
+
+var flashText = map[string]string{
+	"created": "Fatura guardada.",
+	"paid":    "Fatura marcada como paga. Boa!",
+	"deleted": "Fatura apagada.",
+	"demo":    "Adicionámos 3 faturas de exemplo para ver como funciona. Pode apagá-las quando quiser.",
 }
 
 func today(now time.Time) time.Time {
@@ -185,44 +198,97 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, sess *store.S
 		s.serverError(w, err)
 		return
 	}
+	filter := r.URL.Query().Get("f")
+	if filter != "late" && filter != "open" && filter != "paid" {
+		filter = ""
+	}
 	params := latepay.NewParams(s.cfg.ReferenceRateBP)
 	asOf := today(s.cfg.Now())
-	var d dashboard
+	d := dashboard{Filter: filter, Empty: len(invs) == 0}
 	var out, intr, comp int64
 	for _, inv := range invs {
 		v := invoiceView{ID: inv.ID, Number: inv.Number, Client: inv.Client, Amount: FormatMoney(inv.AmountCents),
 			DueDate: inv.DueDate.Format("2006-01-02"), Paid: inv.PaidAt != nil}
+		d.Counts.All++
 		if v.Paid {
-			v.Status, v.StatusClass = "Paga", "ok"
-			d.Rows = append(d.Rows, v)
-			continue
+			v.Kind, v.Status = "paid", "Paga"
+			d.Counts.Paid++
+		} else {
+			res, err := params.Calculate(inv.AmountCents, inv.DueDate, asOf)
+			if err != nil {
+				s.serverError(w, err)
+				return
+			}
+			v.Days = res.DaysOverdue
+			v.Interest, v.Compensation, v.Total = FormatMoney(res.InterestCents), FormatMoney(res.CompensationCents), FormatMoney(res.TotalCents)
+			v.Stage = stageLabel[latepay.StageFor(res.DaysOverdue)]
+			switch {
+			case res.DaysOverdue > 0:
+				v.Kind, v.Status = "late", "Atraso de "+strconv.Itoa(res.DaysOverdue)+" dia(s)"
+				d.Counts.Late++
+				d.OverdueCount++
+				intr += res.InterestCents
+				comp += res.CompensationCents
+			case inv.DueDate.Sub(asOf) <= 7*24*time.Hour:
+				v.Kind, v.Status = "soon", "Vence em breve"
+				d.Counts.Open++
+			default:
+				v.Kind, v.Status = "ok", "No prazo"
+				d.Counts.Open++
+			}
+			out += inv.AmountCents
 		}
-		res, err := params.Calculate(inv.AmountCents, inv.DueDate, asOf)
-		if err != nil {
-			s.serverError(w, err)
-			return
+		switch filter {
+		case "late":
+			if v.Kind != "late" {
+				continue
+			}
+		case "open":
+			if v.Kind != "soon" && v.Kind != "ok" {
+				continue
+			}
+		case "paid":
+			if v.Kind != "paid" {
+				continue
+			}
 		}
-		v.Days = res.DaysOverdue
-		v.Interest, v.Compensation, v.Total = FormatMoney(res.InterestCents), FormatMoney(res.CompensationCents), FormatMoney(res.TotalCents)
-		v.Stage = stageLabel[latepay.StageFor(res.DaysOverdue)]
-		switch {
-		case res.DaysOverdue > 0:
-			v.Status, v.StatusClass = "Em atraso há "+strconv.Itoa(res.DaysOverdue)+" dia(s)", "late"
-			d.OverdueCount++
-			intr += res.InterestCents
-			comp += res.CompensationCents
-		case inv.DueDate.Sub(asOf) <= 7*24*time.Hour:
-			v.Status, v.StatusClass = "Vence em breve", "soon"
-		default:
-			v.Status, v.StatusClass = "No prazo", "ok"
-		}
-		out += inv.AmountCents
 		d.Rows = append(d.Rows, v)
 	}
 	d.Outstanding, d.Interest, d.Compensation = FormatMoney(out), FormatMoney(intr), FormatMoney(comp)
 	d.Claimable = FormatMoney(out + intr + comp)
 	d.Rate = s.rateInfo()
-	s.render(w, "invoices.html", http.StatusOK, page{Title: "Faturas", User: &sess.User, CSRF: sess.CSRF, Data: d})
+	s.render(w, "invoices.html", http.StatusOK, page{Title: "Faturas", Active: "invoices", User: &sess.User, CSRF: sess.CSRF,
+		Flash: flashText[r.URL.Query().Get("m")], Data: d})
+}
+
+// invoiceDemo cria 3 faturas de exemplo, só para quem ainda não tem nenhuma.
+func (s *Server) invoiceDemo(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	existing, err := s.st.ListInvoices(r.Context(), sess.User.ID)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if len(existing) == 0 {
+		t := today(s.cfg.Now())
+		demo := []struct {
+			num, client string
+			cents       int64
+			dueIn       int
+		}{
+			{"EXEMPLO-001", "Estúdio Aurora, Lda", 125000, -45},
+			{"EXEMPLO-002", "Padaria Central", 48000, -5},
+			{"EXEMPLO-003", "Studio Lume", 200000, 12},
+		}
+		for _, x := range demo {
+			due := t.AddDate(0, 0, x.dueIn)
+			if _, err := s.st.CreateInvoice(r.Context(), store.Invoice{UserID: sess.User.ID, Number: x.num, Client: x.client,
+				AmountCents: x.cents, IssueDate: due.AddDate(0, 0, -30), DueDate: due}); err != nil {
+				s.serverError(w, err)
+				return
+			}
+		}
+	}
+	http.Redirect(w, r, "/invoices?m=demo", http.StatusSeeOther)
 }
 
 type invoiceFormData struct {
@@ -231,7 +297,7 @@ type invoiceFormData struct {
 
 func (s *Server) invoiceForm(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	issue := today(s.cfg.Now())
-	s.render(w, "invoice_new.html", http.StatusOK, page{Title: "Nova fatura", User: &sess.User, CSRF: sess.CSRF,
+	s.render(w, "invoice_new.html", http.StatusOK, page{Title: "Nova fatura", Active: "new", User: &sess.User, CSRF: sess.CSRF,
 		Data: invoiceFormData{Issue: issue.Format("2006-01-02"), Due: latepay.DefaultDue(issue).Format("2006-01-02")}})
 }
 
@@ -241,7 +307,7 @@ func (s *Server) invoiceCreate(w http.ResponseWriter, r *http.Request, sess *sto
 		Amount: strings.TrimSpace(r.PostFormValue("amount")), Issue: r.PostFormValue("issue"), Due: r.PostFormValue("due"),
 	}
 	fail := func(msg string) {
-		s.render(w, "invoice_new.html", http.StatusUnprocessableEntity, page{Title: "Nova fatura", User: &sess.User, CSRF: sess.CSRF, Error: msg, Data: f})
+		s.render(w, "invoice_new.html", http.StatusUnprocessableEntity, page{Title: "Nova fatura", Active: "new", User: &sess.User, CSRF: sess.CSRF, Error: msg, Data: f})
 	}
 	if f.Number == "" || utf8.RuneCountInString(f.Number) > 40 {
 		fail("Indique o número da fatura (até 40 caracteres).")
@@ -271,7 +337,7 @@ func (s *Server) invoiceCreate(w http.ResponseWriter, r *http.Request, sess *sto
 		s.serverError(w, err)
 		return
 	}
-	http.Redirect(w, r, "/invoices", http.StatusSeeOther)
+	http.Redirect(w, r, "/invoices?m=created", http.StatusSeeOther)
 }
 
 func invoiceID(r *http.Request) (int64, bool) {
@@ -291,7 +357,7 @@ func (s *Server) invoicePaid(w http.ResponseWriter, r *http.Request, sess *store
 	case err != nil:
 		s.serverError(w, err)
 	default:
-		http.Redirect(w, r, "/invoices", http.StatusSeeOther)
+		http.Redirect(w, r, "/invoices?m=paid", http.StatusSeeOther)
 	}
 }
 
@@ -307,15 +373,27 @@ func (s *Server) invoiceDelete(w http.ResponseWriter, r *http.Request, sess *sto
 	case err != nil:
 		s.serverError(w, err)
 	default:
-		http.Redirect(w, r, "/invoices", http.StatusSeeOther)
+		http.Redirect(w, r, "/invoices?m=deleted", http.StatusSeeOther)
 	}
 }
 
+type stageStep struct{ Label, State string }
+
 type letterData struct {
-	Invoice string
-	Lang    string
-	Text    string
-	Stage   string
+	Invoice, Client, Lang, Text string
+	Stage                       string
+	Steps                       []stageStep
+	Mailto                      string
+	Days                        int
+	Total                       string
+	NotDue                      bool
+}
+
+func mailtoLink(text string) string {
+	subject, body, _ := strings.Cut(text, "\n")
+	subject = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(subject, "Assunto:"), "Subject:"))
+	esc := func(v string) string { return strings.ReplaceAll(url.QueryEscape(v), "+", "%20") }
+	return "mailto:?subject=" + esc(subject) + "&body=" + esc(strings.TrimSpace(body))
 }
 
 func (s *Server) letter(w http.ResponseWriter, r *http.Request, sess *store.Session) {
@@ -352,6 +430,16 @@ func (s *Server) letter(w http.ResponseWriter, r *http.Request, sess *store.Sess
 		s.serverError(w, err)
 		return
 	}
-	s.render(w, "letter.html", http.StatusOK, page{Title: "Carta de cobrança", User: &sess.User, CSRF: sess.CSRF,
-		Data: letterData{Invoice: inv.Number, Lang: string(lang), Text: text, Stage: stageLabel[stage]}})
+	steps := []stageStep{{"Lembrete cordial", "todo"}, {"Aviso firme", "todo"}, {"Interpelação formal", "todo"}}
+	for i, st := range []latepay.Stage{latepay.StageFriendly, latepay.StageFirm, latepay.StageFormal} {
+		switch {
+		case st == stage:
+			steps[i].State = "now"
+		case st < stage:
+			steps[i].State = "done"
+		}
+	}
+	s.render(w, "letter.html", http.StatusOK, page{Title: "Carta de cobrança", Active: "invoices", User: &sess.User, CSRF: sess.CSRF,
+		Data: letterData{Invoice: inv.Number, Client: inv.Client, Lang: string(lang), Text: text, Stage: stageLabel[stage],
+			Steps: steps, Mailto: mailtoLink(text), Days: res.DaysOverdue, Total: FormatMoney(res.TotalCents), NotDue: stage == latepay.StageNotDue}})
 }

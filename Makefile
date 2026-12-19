@@ -1,4 +1,4 @@
-.PHONY: run test check build docker
+.PHONY: run test test-js site check build docker
 
 run:
 	DEVIDO_SECURE_COOKIES=false go run ./cmd/devido
@@ -6,7 +6,13 @@ run:
 test:
 	go test -race -count=1 ./...
 
-check:
+test-js:
+	node --test internal/web/static/calc.test.js
+
+site:
+	APP_URL=$(APP_URL) scripts/build-site.sh
+
+check: test-js
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && echo "gofmt: ficheiros por formatar" && exit 1)
 	go vet ./...
 	go test -race -count=1 ./...

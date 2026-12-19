@@ -1,13 +1,21 @@
 {{define "content"}}
-<section class="hero">
-  <h1>Cobre faturas em atraso — com os juros a que tem direito.</h1>
-  <p>Registe as suas faturas. O Devido calcula os juros de mora e a indemnização fixa da Diretiva 2011/7/UE, diz-lhe em que estágio de cobrança está cada cliente e escreve a carta certa em português ou inglês.</p>
-  <p class="muted">Taxa de mora em vigor nesta instalação: <strong>{{.Data.Annual}}</strong> ao ano (referência {{.Data.Reference}} + 8 p.p.).</p>
-  <p><a class="btn" href="/register">Criar conta</a> <a class="btn secondary" href="/login">Entrar</a></p>
-</section>
-<section class="cols">
-  <div><h3>Funciona com qualquer faturação</h3><p>Sem integração obrigatória com Xero ou QuickBooks: introduza as faturas em segundos.</p></div>
-  <div><h3>Cobrança sem constrangimento</h3><p>Lembrete cordial, aviso firme e interpelação formal — o tom certo para cada atraso.</p></div>
-  <div><h3>Juros calculados ao cêntimo</h3><p>Aritmética inteira, regras da diretiva e taxa configurável.</p></div>
+<section class="hero compact">
+  <div class="wrap">
+    <div>
+      <span class="eyebrow">Diretiva 2011/7/UE · juros de mora automáticos</span>
+      <h1>Receba o que lhe devem — <em>com os juros a que tem direito.</em></h1>
+      <p class="lead">Registe as faturas. O Devido calcula os juros e a indemnização fixa, diz-lhe em que estágio de cobrança está cada cliente e escreve a carta certa.</p>
+      <div class="cta-row"><a class="btn big" href="/register">Criar conta grátis</a><a class="btn big ghost" href="/login">Entrar</a></div>
+      <p class="trust"><span>Sem Xero nem QuickBooks</span><span>Cálculo ao cêntimo</span><span>Taxa em vigor: {{.Data.Annual}}</span></p>
+    </div>
+    <div class="mock" aria-label="Exemplo de cálculo">
+      <span class="tag">Exemplo</span>
+      <div class="mock-row"><span>Fatura FT 2026/14 · 1.000,00 EUR</span><span class="badge late">Atraso de 29 dias</span></div>
+      <div class="mock-row"><span>Juros ({{.Data.Annual}} ao ano)</span><b class="money">8,46 EUR</b></div>
+      <div class="mock-row"><span>Indemnização fixa</span><b class="money">40,00 EUR</b></div>
+      <div class="mock-total"><span>Total a cobrar</span><strong class="money">1.048,46 EUR</strong></div>
+      <div class="mock-letter">«… são devidos capital, juros de mora e indemnização por custos de cobrança, nos termos da Diretiva 2011/7/UE …»</div>
+    </div>
+  </div>
 </section>
 {{end}}
