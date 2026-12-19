@@ -1,0 +1,13 @@
+{{define "content"}}
+<section class="hero">
+  <h1>Cobre faturas em atraso — com os juros a que tem direito.</h1>
+  <p>Registe as suas faturas. O Devido calcula os juros de mora e a indemnização fixa da Diretiva 2011/7/UE, diz-lhe em que estágio de cobrança está cada cliente e escreve a carta certa em português ou inglês.</p>
+  <p class="muted">Taxa de mora em vigor nesta instalação: <strong>{{.Data.Annual}}</strong> ao ano (referência {{.Data.Reference}} + 8 p.p.).</p>
+  <p><a class="btn" href="/register">Criar conta</a> <a class="btn secondary" href="/login">Entrar</a></p>
+</section>
+<section class="cols">
+  <div><h3>Funciona com qualquer faturação</h3><p>Sem integração obrigatória com Xero ou QuickBooks: introduza as faturas em segundos.</p></div>
+  <div><h3>Cobrança sem constrangimento</h3><p>Lembrete cordial, aviso firme e interpelação formal — o tom certo para cada atraso.</p></div>
+  <div><h3>Juros calculados ao cêntimo</h3><p>Aritmética inteira, regras da diretiva e taxa configurável.</p></div>
+</section>
+{{end}}

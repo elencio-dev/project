@@ -1,0 +1,29 @@
+{{define "base"}}<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">Devido</a>
+  <nav>
+    {{if .User}}
+      <a href="/invoices">Faturas</a>
+      <a href="/invoices/new">Nova fatura</a>
+      <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sair ({{.User.Name}})</button></form>
+    {{else}}
+      <a href="/login">Entrar</a>
+    {{end}}
+  </nav>
+</header>
+<main>
+{{if .Error}}<p class="alert" role="alert">{{.Error}}</p>{{end}}
+{{template "content" .}}
+</main>
+<footer>Devido não é aconselhamento jurídico. Confirme as taxas e prazos na legislação do seu país.</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>{{end}}

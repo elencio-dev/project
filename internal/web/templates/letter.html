@@ -1,0 +1,7 @@
+{{define "content"}}
+<h1>Carta — fatura {{.Data.Invoice}}</h1>
+<p class="muted">Estágio sugerido: <strong>{{.Data.Stage}}</strong> ·
+  <a href="?lang=pt">Português</a> · <a href="?lang=en">English</a></p>
+<textarea id="letter" class="letter" readonly rows="18">{{.Data.Text}}</textarea>
+<p><button class="btn" id="copy" type="button">Copiar texto</button> <a class="btn secondary" href="/invoices">Voltar</a></p>
+{{end}}

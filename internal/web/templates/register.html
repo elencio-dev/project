@@ -1,0 +1,9 @@
+{{define "content"}}
+<h1>Criar conta</h1>
+<form method="post" action="/register" class="card">
+  <label>Nome (assinará as cartas) <input name="name" autocomplete="name" required maxlength="80"></label>
+  <label>E-mail <input type="email" name="email" autocomplete="username" required maxlength="254"></label>
+  <label>Palavra-passe (mín. 10 caracteres) <input type="password" name="password" autocomplete="new-password" required minlength="10" maxlength="72"></label>
+  <button class="btn">Criar conta</button>
+</form>
+{{end}}
