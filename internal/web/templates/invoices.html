@@ -1,0 +1,34 @@
+{{define "content"}}
+<h1>Faturas</h1>
+<section class="stats">
+  <div><span>Por receber</span><strong>{{.Data.Outstanding}}</strong></div>
+  <div><span>Em atraso</span><strong>{{.Data.OverdueCount}}</strong></div>
+  <div><span>Juros acumulados</span><strong>{{.Data.Interest}}</strong></div>
+  <div><span>Indemnização fixa</span><strong>{{.Data.Compensation}}</strong></div>
+  <div class="hl"><span>Total reclamável</span><strong>{{.Data.Claimable}}</strong></div>
+</section>
+<p class="muted">Taxa de mora: {{.Data.Rate.Annual}} ao ano (referência {{.Data.Rate.Reference}} + 8 p.p.).</p>
+{{if .Data.Rows}}
+<div class="scroll">
+<table>
+<thead><tr><th>Fatura</th><th>Cliente</th><th>Valor</th><th>Vencimento</th><th>Estado</th><th>Juros</th><th>Total a cobrar</th><th>Ação sugerida</th><th></th></tr></thead>
+<tbody>
+{{range .Data.Rows}}
+<tr>
+  <td>{{.Number}}</td><td>{{.Client}}</td><td>{{.Amount}}</td><td>{{.DueDate}}</td>
+  <td><span class="pill {{.StatusClass}}">{{.Status}}</span></td>
+  <td>{{.Interest}}</td><td>{{.Total}}</td><td>{{.Stage}}</td>
+  <td class="actions">
+    {{if not .Paid}}
+    <a href="/invoices/{{.ID}}/letter">Carta</a>
+    <form method="post" action="/invoices/{{.ID}}/paid" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="link">Marcar paga</button></form>
+    {{end}}
+    <form method="post" action="/invoices/{{.ID}}/delete" class="inline" data-confirm="Apagar esta fatura?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="link danger">Apagar</button></form>
+  </td>
+</tr>
+{{end}}
+</tbody></table></div>
+{{else}}
+<p class="card">Ainda não tem faturas. <a href="/invoices/new">Adicione a primeira.</a></p>
+{{end}}
+{{end}}

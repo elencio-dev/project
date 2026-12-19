@@ -1,0 +1,335 @@
+package web
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/elencio-dev/project/internal/store"
+)
+
+var fixedNow = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+
+func newTestServer(t *testing.T, mod func(*Config)) *httptest.Server {
+	t.Helper()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cfg := Config{ReferenceRateBP: 265, AllowRegistration: true, BcryptCost: 4,
+		Now: func() time.Time { return fixedNow }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if mod != nil {
+		mod(&cfg)
+	}
+	s, err := New(st, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func client(t *testing.T) *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func body(t *testing.T, r *http.Response) string {
+	t.Helper()
+	defer r.Body.Close()
+	b, _ := io.ReadAll(r.Body)
+	return string(b)
+}
+
+func register(t *testing.T, c *http.Client, ts *httptest.Server, email string) {
+	t.Helper()
+	r, err := c.PostForm(ts.URL+"/register", url.Values{"name": {"Ana"}, "email": {email}, "password": {"uma-senha-longa-123"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("registo: status %d: %s", r.StatusCode, body(t, r))
+	}
+}
+
+var csrfRe = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
+
+func csrfToken(t *testing.T, c *http.Client, ts *httptest.Server) string {
+	t.Helper()
+	r, _ := c.Get(ts.URL + "/invoices/new")
+	m := csrfRe.FindStringSubmatch(body(t, r))
+	if m == nil {
+		t.Fatal("token csrf não encontrado")
+	}
+	return m[1]
+}
+
+func addInvoice(t *testing.T, c *http.Client, ts *httptest.Server, number, due string) {
+	t.Helper()
+	r, err := c.PostForm(ts.URL+"/invoices/new", url.Values{"csrf": {csrfToken(t, c, ts)}, "number": {number}, "client": {"ACME <b>Lda</b>"},
+		"amount": {"1000,00"}, "issue": {"2026-01-01"}, "due": {due}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("criar fatura: %d %s", r.StatusCode, body(t, r))
+	}
+}
+
+func TestParseMoney(t *testing.T) {
+	ok := map[string]int64{"1234,56": 123456, "1234.56": 123456, "1 234,5": 123450, "10": 1000, "0,01": 1}
+	for in, want := range ok {
+		if got, err := ParseMoney(in); err != nil || got != want {
+			t.Errorf("%q: got %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "-5", "abc", "1,234,56", "1,234", "0", "0,00", "99999999999999", "1e3", "+5"} {
+		if _, err := ParseMoney(in); err == nil {
+			t.Errorf("%q devia ser rejeitado", in)
+		}
+	}
+}
+
+func TestFormatMoney(t *testing.T) {
+	for in, want := range map[int64]string{0: "0,00 EUR", 5: "0,05 EUR", 123456: "1.234,56 EUR", 100000000: "1.000.000,00 EUR"} {
+		if got := FormatMoney(in); got != want {
+			t.Errorf("%d: got %q, want %q", in, got, want)
+		}
+	}
+	if FormatPercentBP(1065) != "10,65%" {
+		t.Error("FormatPercentBP")
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	ts := newTestServer(t, nil)
+	r, _ := http.Get(ts.URL + "/login")
+	for _, h := range []string{"Content-Security-Policy", "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy"} {
+		if r.Header.Get(h) == "" {
+			t.Errorf("falta cabeçalho %s", h)
+		}
+	}
+	if !strings.Contains(r.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Error("CSP sem frame-ancestors")
+	}
+}
+
+func TestProtectedRoutesRedirectToLogin(t *testing.T) {
+	ts := newTestServer(t, nil)
+	c := client(t)
+	for _, p := range []string{"/invoices", "/invoices/new", "/invoices/1/letter"} {
+		r, _ := c.Get(ts.URL + p)
+		if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/login" {
+			t.Errorf("%s: %d %s", p, r.StatusCode, r.Header.Get("Location"))
+		}
+	}
+}
+
+func TestFullFlowOverdueInterestAndEscaping(t *testing.T) {
+	ts := newTestServer(t, nil)
+	c := client(t)
+	register(t, c, ts, "ana@example.com")
+	addInvoice(t, c, ts, "FT 1", "2026-01-31") // vencida há 29 dias em 2026-03-01 -> 1000 EUR * 10,65% * 29/365 = 8,46
+	r, _ := c.Get(ts.URL + "/invoices")
+	html := body(t, r)
+	for _, want := range []string{"FT 1", "Em atraso há 29 dia(s)", "8,46 EUR", "1.048,46 EUR", "Interpelação formal"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("dashboard sem %q", want)
+		}
+	}
+	if strings.Contains(html, "<b>Lda</b>") || !strings.Contains(html, "&lt;b&gt;Lda&lt;/b&gt;") {
+		t.Error("o nome do cliente tem de ser escapado (XSS)")
+	}
+	// carta
+	r, _ = c.Get(ts.URL + "/invoices/1/letter?lang=en")
+	letter := body(t, r)
+	if r.StatusCode != 200 || !strings.Contains(letter, "Formal demand") || !strings.Contains(letter, "1.048,46 EUR") {
+		t.Errorf("carta inesperada (%d)", r.StatusCode)
+	}
+}
+
+func TestCSRFRequiredOnPost(t *testing.T) {
+	ts := newTestServer(t, nil)
+	c := client(t)
+	register(t, c, ts, "ana@example.com")
+	r, _ := c.PostForm(ts.URL+"/invoices/new", url.Values{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}})
+	if r.StatusCode != http.StatusForbidden {
+		t.Errorf("sem csrf devia ser 403, got %d", r.StatusCode)
+	}
+	r, _ = c.PostForm(ts.URL+"/invoices/new", url.Values{"csrf": {"errado"}, "number": {"1"}})
+	if r.StatusCode != http.StatusForbidden {
+		t.Errorf("csrf errado devia ser 403, got %d", r.StatusCode)
+	}
+}
+
+func TestCrossOriginPostRejected(t *testing.T) {
+	ts := newTestServer(t, nil)
+	req, _ := http.NewRequest("POST", ts.URL+"/login", strings.NewReader("email=a@b.pt&password=x"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "https://evil.example")
+	r, _ := http.DefaultClient.Do(req)
+	if r.StatusCode != http.StatusForbidden {
+		t.Errorf("got %d, want 403", r.StatusCode)
+	}
+}
+
+func TestUsersCannotAccessEachOthersInvoices(t *testing.T) {
+	ts := newTestServer(t, nil)
+	a, b := client(t), client(t)
+	register(t, a, ts, "a@example.com")
+	register(t, b, ts, "b@example.com")
+	addInvoice(t, a, ts, "SECRETA", "2026-01-31")
+	tok := csrfToken(t, b, ts)
+	if r, _ := b.Get(ts.URL + "/invoices/1/letter"); r.StatusCode != http.StatusNotFound {
+		t.Errorf("letter de outro utilizador: %d", r.StatusCode)
+	}
+	for _, act := range []string{"paid", "delete"} {
+		r, _ := b.PostForm(ts.URL+"/invoices/1/"+act, url.Values{"csrf": {tok}})
+		if r.StatusCode != http.StatusNotFound {
+			t.Errorf("%s de outro utilizador: %d", act, r.StatusCode)
+		}
+	}
+	r, _ := b.Get(ts.URL + "/invoices")
+	if strings.Contains(body(t, r), "SECRETA") {
+		t.Error("b vê a fatura de a")
+	}
+	// a continua a ver e consegue marcar como paga
+	r, _ = a.PostForm(ts.URL+"/invoices/1/paid", url.Values{"csrf": {csrfToken(t, a, ts)}})
+	if r.StatusCode != http.StatusSeeOther {
+		t.Errorf("a marcar paga: %d", r.StatusCode)
+	}
+	r, _ = a.Get(ts.URL + "/invoices")
+	if !strings.Contains(body(t, r), "Paga") {
+		t.Error("fatura devia aparecer como paga")
+	}
+}
+
+func TestLoginAndLogout(t *testing.T) {
+	ts := newTestServer(t, nil)
+	c := client(t)
+	register(t, c, ts, "ana@example.com")
+	tok := csrfToken(t, c, ts)
+	r, _ := c.PostForm(ts.URL+"/logout", url.Values{"csrf": {tok}})
+	if r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("logout: %d", r.StatusCode)
+	}
+	if r, _ := c.Get(ts.URL + "/invoices"); r.StatusCode != http.StatusSeeOther {
+		t.Error("depois do logout /invoices devia redirecionar")
+	}
+	bad, _ := c.PostForm(ts.URL+"/login", url.Values{"email": {"ana@example.com"}, "password": {"errada-errada"}})
+	if bad.StatusCode != http.StatusUnauthorized || !strings.Contains(body(t, bad), "incorretos") {
+		t.Errorf("login errado: %d", bad.StatusCode)
+	}
+	unknown, _ := c.PostForm(ts.URL+"/login", url.Values{"email": {"nao@existe.pt"}, "password": {"errada-errada"}})
+	if unknown.StatusCode != http.StatusUnauthorized {
+		t.Errorf("utilizador desconhecido: %d", unknown.StatusCode)
+	}
+	good, _ := c.PostForm(ts.URL+"/login", url.Values{"email": {"ANA@example.com"}, "password": {"uma-senha-longa-123"}})
+	if good.StatusCode != http.StatusSeeOther {
+		t.Errorf("login correto: %d", good.StatusCode)
+	}
+}
+
+func TestSessionCookieFlags(t *testing.T) {
+	ts := newTestServer(t, func(c *Config) { c.SecureCookies = true })
+	r, _ := client(t).PostForm(ts.URL+"/register", url.Values{"name": {"Ana"}, "email": {"a@example.com"}, "password": {"uma-senha-longa-123"}})
+	var ck *http.Cookie
+	for _, c := range r.Cookies() {
+		if c.Name == cookieName {
+			ck = c
+		}
+	}
+	if ck == nil || !ck.HttpOnly || !ck.Secure || ck.SameSite != http.SameSiteLaxMode {
+		t.Errorf("cookie inseguro: %+v", ck)
+	}
+	if r.Header.Get("Strict-Transport-Security") == "" {
+		t.Error("falta HSTS com cookies seguros")
+	}
+}
+
+func TestRegistrationValidationAndDuplicates(t *testing.T) {
+	ts := newTestServer(t, nil)
+	c := client(t)
+	cases := []url.Values{
+		{"name": {""}, "email": {"a@b.pt"}, "password": {"uma-senha-longa-123"}},
+		{"name": {"A"}, "email": {"nao-e-email"}, "password": {"uma-senha-longa-123"}},
+		{"name": {"A"}, "email": {"a@b.pt"}, "password": {"curta"}},
+		{"name": {"A"}, "email": {"Fulano <a@b.pt>"}, "password": {"uma-senha-longa-123"}},
+	}
+	for i, v := range cases {
+		r, _ := c.PostForm(ts.URL+"/register", v)
+		if r.StatusCode != http.StatusUnprocessableEntity {
+			t.Errorf("caso %d: got %d", i, r.StatusCode)
+		}
+	}
+	register(t, client(t), ts, "dup@example.com")
+	r, _ := client(t).PostForm(ts.URL+"/register", url.Values{"name": {"X"}, "email": {"dup@example.com"}, "password": {"uma-senha-longa-123"}})
+	if r.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("duplicado: %d", r.StatusCode)
+	}
+}
+
+func TestRegistrationCanBeDisabled(t *testing.T) {
+	ts := newTestServer(t, func(c *Config) { c.AllowRegistration = false })
+	if r, _ := http.Get(ts.URL + "/register"); r.StatusCode != http.StatusNotFound {
+		t.Errorf("got %d", r.StatusCode)
+	}
+}
+
+func TestLoginRateLimit(t *testing.T) {
+	ts := newTestServer(t, nil)
+	c := client(t)
+	var last int
+	for i := 0; i < 12; i++ {
+		r, _ := c.PostForm(ts.URL+"/login", url.Values{"email": {"a@b.pt"}, "password": {"errada-errada"}})
+		last = r.StatusCode
+	}
+	if last != http.StatusTooManyRequests {
+		t.Errorf("esperava 429 após muitas tentativas, got %d", last)
+	}
+}
+
+func TestInvoiceValidation(t *testing.T) {
+	ts := newTestServer(t, nil)
+	c := client(t)
+	register(t, c, ts, "ana@example.com")
+	tok := csrfToken(t, c, ts)
+	bad := []url.Values{
+		{"number": {""}, "client": {"c"}, "amount": {"1"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}},
+		{"number": {"1"}, "client": {"c"}, "amount": {"-1"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}},
+		{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "issue": {"2026-02-01"}, "due": {"2026-01-31"}},
+		{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "issue": {"xx"}, "due": {"2026-01-31"}},
+	}
+	for i, v := range bad {
+		v.Set("csrf", tok)
+		r, _ := c.PostForm(ts.URL+"/invoices/new", v)
+		if r.StatusCode != http.StatusUnprocessableEntity {
+			t.Errorf("caso %d: got %d", i, r.StatusCode)
+		}
+	}
+}
+
+func TestHealthz(t *testing.T) {
+	ts := newTestServer(t, nil)
+	r, _ := http.Get(ts.URL + "/healthz")
+	if r.StatusCode != 200 || body(t, r) != "ok" {
+		t.Error("healthz")
+	}
+}
+
+func TestStaticServedWithoutNoStore(t *testing.T) {
+	ts := newTestServer(t, nil)
+	r, _ := http.Get(ts.URL + "/static/app.css")
+	if r.StatusCode != 200 || r.Header.Get("Cache-Control") == "no-store" {
+		t.Errorf("static: %d %q", r.StatusCode, r.Header.Get("Cache-Control"))
+	}
+}

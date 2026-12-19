@@ -1,0 +1,12 @@
+{{define "content"}}
+<h1>Nova fatura</h1>
+<form method="post" action="/invoices/new" class="card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Número <input name="number" value="{{.Data.Number}}" required maxlength="40"></label>
+  <label>Cliente <input name="client" value="{{.Data.Client}}" required maxlength="120"></label>
+  <label>Valor em EUR (ex.: 1234,56) <input name="amount" value="{{.Data.Amount}}" required inputmode="decimal"></label>
+  <label>Data de emissão <input type="date" name="issue" value="{{.Data.Issue}}" required></label>
+  <label>Data de vencimento <input type="date" name="due" value="{{.Data.Due}}" required></label>
+  <button class="btn">Guardar</button>
+</form>
+{{end}}
