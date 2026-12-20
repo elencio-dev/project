@@ -1,6 +1,6 @@
 # Backend (Go + SQLite) no Fly.io. Altere `app` para um nome único antes do primeiro deploy.
 app = "devido-app"
-primary_region = "mad"
+primary_region = "gru"
 
 [build]
 
@@ -10,8 +10,6 @@ primary_region = "mad"
   DEVIDO_SECURE_COOKIES = "true"
   DEVIDO_CLIENT_IP_HEADER = "Fly-Client-IP"
   DEVIDO_ALLOWED_ORIGINS = "https://elencio-dev.github.io"
-  # Defina a taxa do BCE do semestre aplicável (fly.toml ou `fly secrets set`):
-  DEVIDO_REFERENCE_RATE = "2.65"
 
 [http_service]
   internal_port = 8080

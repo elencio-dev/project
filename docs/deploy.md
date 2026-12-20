@@ -21,8 +21,7 @@ Requer uma conta Fly.io (não criada automaticamente).
 ```bash
 fly auth login
 fly launch --no-deploy --copy-config --name <nome-unico>   # ajuste `app` em fly.toml
-fly volumes create devido_data --size 1 --region mad
-fly secrets set DEVIDO_REFERENCE_RATE=2.65                 # taxa do BCE do semestre
+fly volumes create devido_data --size 1 --region gru
 fly deploy
 ```
 
@@ -36,9 +35,8 @@ Depois de publicada:
 | Variável | Valor |
 |---|---|
 | `DEVIDO_SECURE_COOKIES` | `true` (HTTPS obrigatório) |
-| `DEVIDO_CLIENT_IP_HEADER` | `Fly-Client-IP` — sem isto, o limite de tentativas veria todos os utilizadores como o IP do proxy |
+| `DEVIDO_CLIENT_IP_HEADER` | `Fly-Client-IP` — sem isto, o limite de tentativas veria todos os usuários como o IP do proxy |
 | `DEVIDO_ALLOWED_ORIGINS` | origens extra para POST (vírgulas) |
-| `DEVIDO_REFERENCE_RATE` | taxa do BCE do semestre aplicável |
 
 ## Outro host
 Qualquer plataforma com Docker serve: construa a imagem (`docker build -t devido .`), monte um volume em `/data` e coloque um proxy HTTPS à frente. Use `DEVIDO_CLIENT_IP_HEADER` **apenas** se o proxy definir e sobrescrever esse cabeçalho.

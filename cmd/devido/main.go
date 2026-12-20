@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -38,15 +37,6 @@ func envBool(key string, def bool) bool {
 	return b
 }
 
-// parseRateBP converte "2.65" (percentagem) em pontos-base (265).
-func parseRateBP(s string) (int, error) {
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil || f < 0 || f > 50 {
-		return 0, fmt.Errorf("taxa inválida %q (use percentagem entre 0 e 50, ex.: 2.65)", s)
-	}
-	return int(f*100 + 0.5), nil
-}
-
 // trustedOrigins junta as origens configuradas (separadas por vírgula) com as
 // variantes de loopback quando o servidor escuta localmente, para que
 // localhost, 127.0.0.1 e [::1] funcionem de forma intermutável em desenvolvimento.
@@ -75,13 +65,6 @@ func main() {
 }
 
 func run(log *slog.Logger) error {
-	rate, err := parseRateBP(env("DEVIDO_REFERENCE_RATE", "2.65"))
-	if err != nil {
-		return err
-	}
-	if os.Getenv("DEVIDO_REFERENCE_RATE") == "" {
-		log.Warn("DEVIDO_REFERENCE_RATE não definida: a usar 2.65%. Defina a taxa do BCE em vigor a 1 jan/1 jul do semestre.")
-	}
 	st, err := store.Open(env("DEVIDO_DB", "devido.db"))
 	if err != nil {
 		return err
@@ -92,7 +75,6 @@ func run(log *slog.Logger) error {
 	srv, err := web.New(st, web.Config{
 		TrustedOrigins:    trustedOrigins(addr, os.Getenv("DEVIDO_ALLOWED_ORIGINS")),
 		ClientIPHeader:    os.Getenv("DEVIDO_CLIENT_IP_HEADER"),
-		ReferenceRateBP:   rate,
 		AllowRegistration: envBool("DEVIDO_ALLOW_REGISTRATION", true),
 		SecureCookies:     envBool("DEVIDO_SECURE_COOKIES", true),
 		Logger:            log,

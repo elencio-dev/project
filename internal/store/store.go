@@ -1,4 +1,4 @@
-// Package store persiste utilizadores, sessões e faturas em SQLite.
+// Package store persiste usuários, sessões e faturas em SQLite.
 //
 // Todas as consultas usam parâmetros (sem concatenação de SQL) e todas as
 // operações sobre faturas exigem o userID do dono, evitando acesso a dados de terceiros.
@@ -40,6 +40,8 @@ type Invoice struct {
 	Number      string
 	Client      string
 	AmountCents int64
+	MultaBP     int // multa moratória do contrato, em pontos-base (2% = 200)
+	JurosBP     int // juros de mora ao mês do contrato, em pontos-base (1% = 100)
 	IssueDate   time.Time
 	DueDate     time.Time
 	PaidAt      *time.Time
@@ -66,6 +68,8 @@ CREATE TABLE IF NOT EXISTS invoices (
   number       TEXT NOT NULL,
   client       TEXT NOT NULL,
   amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  multa_bp     INTEGER NOT NULL DEFAULT 200 CHECK (multa_bp BETWEEN 0 AND 10000),
+  juros_bp     INTEGER NOT NULL DEFAULT 100 CHECK (juros_bp BETWEEN 0 AND 10000),
   issue_date   TEXT NOT NULL,
   due_date     TEXT NOT NULL,
   paid_at      TEXT,
@@ -93,7 +97,42 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("store: criar esquema: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store: migrar: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// migrate acrescenta colunas a bases criadas por versões anteriores.
+func migrate(db *sql.DB) error {
+	have := map[string]bool{}
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('invoices')`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		have[n] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for col, ddl := range map[string]string{
+		"multa_bp": `ALTER TABLE invoices ADD COLUMN multa_bp INTEGER NOT NULL DEFAULT 200`,
+		"juros_bp": `ALTER TABLE invoices ADD COLUMN juros_bp INTEGER NOT NULL DEFAULT 100`,
+	} {
+		if !have[col] {
+			if _, err := db.Exec(ddl); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -105,7 +144,7 @@ const dateLayout = "2006-01-02"
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
 
-// ---------- utilizadores ----------
+// ---------- usuários ----------
 
 func (s *Store) CreateUser(ctx context.Context, email, name, passwordHash string) (int64, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
@@ -207,9 +246,9 @@ func (s *Store) PurgeExpiredSessions(ctx context.Context) error {
 
 func (s *Store) CreateInvoice(ctx context.Context, inv Invoice) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO invoices(user_id, number, client, amount_cents, issue_date, due_date, created_at)
-		VALUES(?,?,?,?,?,?,?)`,
-		inv.UserID, inv.Number, inv.Client, inv.AmountCents,
+		INSERT INTO invoices(user_id, number, client, amount_cents, multa_bp, juros_bp, issue_date, due_date, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?)`,
+		inv.UserID, inv.Number, inv.Client, inv.AmountCents, inv.MultaBP, inv.JurosBP,
 		inv.IssueDate.Format(dateLayout), inv.DueDate.Format(dateLayout), now())
 	if err != nil {
 		return 0, err
@@ -221,7 +260,7 @@ func scanInvoice(sc interface{ Scan(...any) error }) (Invoice, error) {
 	var inv Invoice
 	var issue, due string
 	var paid sql.NullString
-	if err := sc.Scan(&inv.ID, &inv.UserID, &inv.Number, &inv.Client, &inv.AmountCents, &issue, &due, &paid); err != nil {
+	if err := sc.Scan(&inv.ID, &inv.UserID, &inv.Number, &inv.Client, &inv.AmountCents, &inv.MultaBP, &inv.JurosBP, &issue, &due, &paid); err != nil {
 		return inv, err
 	}
 	var err error
@@ -241,9 +280,9 @@ func scanInvoice(sc interface{ Scan(...any) error }) (Invoice, error) {
 	return inv, nil
 }
 
-const invCols = `id, user_id, number, client, amount_cents, issue_date, due_date, paid_at`
+const invCols = `id, user_id, number, client, amount_cents, multa_bp, juros_bp, issue_date, due_date, paid_at`
 
-// ListInvoices devolve as faturas do utilizador, a mais antiga em atraso primeiro.
+// ListInvoices devolve as faturas do usuário, a mais antiga em atraso primeiro.
 func (s *Store) ListInvoices(ctx context.Context, userID int64) ([]Invoice, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+invCols+` FROM invoices WHERE user_id = ? ORDER BY (paid_at IS NOT NULL), due_date, id`, userID)

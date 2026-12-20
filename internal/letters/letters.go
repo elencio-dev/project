@@ -1,4 +1,4 @@
-// Package letters gera o texto das cartas de cobrança por estágio e idioma.
+// Package letters gera o texto das mensagens de cobrança por estágio e idioma.
 package letters
 
 import (
@@ -26,18 +26,19 @@ func ParseLang(s string) Lang {
 	return PT
 }
 
-// Data são os dados que alimentam a carta.
+// Data são os dados que alimentam a mensagem.
 type Data struct {
 	SenderName    string
 	ClientName    string
 	InvoiceNumber string
-	DueDate       string // já formatada (AAAA-MM-DD)
+	DueDate       string // já formatada (DD/MM/AAAA)
 	DaysOverdue   int
-	Principal     string // valores já formatados, ex.: "1000,00 EUR"
-	Interest      string
-	Compensation  string
+	Principal     string // valores já formatados, ex.: "R$ 1.000,00"
+	Multa         string
+	Juros         string
 	Total         string
-	AnnualRate    string // ex.: "10,65%"
+	MultaRate     string // ex.: "2%"
+	JurosRate     string // ex.: "1% ao mês"
 	Stage         latepay.Stage
 }
 
@@ -50,46 +51,46 @@ func init() {
 		PT: {
 			latepay.StageNotDue: `Assunto: Lembrete — fatura {{.InvoiceNumber}} vence em {{.DueDate}}
 
-Olá {{.ClientName}},
+Olá, {{.ClientName}}!
 
-A fatura {{.InvoiceNumber}}, no valor de {{.Principal}}, vence em {{.DueDate}}.
-Se já tiver programado o pagamento, ignore esta mensagem.
+Passando para lembrar que a fatura {{.InvoiceNumber}}, no valor de {{.Principal}}, vence em {{.DueDate}}.
+Se o pagamento já estiver programado, pode desconsiderar esta mensagem.
 
-Cumprimentos,
+Um abraço,
 {{.SenderName}}`,
-			latepay.StageFriendly: `Assunto: Fatura {{.InvoiceNumber}} — pagamento em falta
+			latepay.StageFriendly: `Assunto: Fatura {{.InvoiceNumber}} — pagamento não identificado
 
-Olá {{.ClientName}},
+Olá, {{.ClientName}}!
 
-Sem querer incomodar: a fatura {{.InvoiceNumber}} ({{.Principal}}) venceu a {{.DueDate}} e ainda não identificámos o pagamento ({{.DaysOverdue}} dia(s) de atraso).
-Poderá confirmar quando está previsto? Se já pagou, agradecemos que nos envie o comprovativo.
+Sem querer incomodar: a fatura {{.InvoiceNumber}} ({{.Principal}}) venceu em {{.DueDate}} e ainda não identificamos o pagamento ({{.DaysOverdue}} dia(s) de atraso).
+Você consegue me confirmar a previsão? Se já pagou, me envie o comprovante, por favor.
 
-Cumprimentos,
+Um abraço,
 {{.SenderName}}`,
-			latepay.StageFirm: `Assunto: 2.º aviso — fatura {{.InvoiceNumber}} em atraso há {{.DaysOverdue}} dias
+			latepay.StageFirm: `Assunto: 2º aviso — fatura {{.InvoiceNumber}} em atraso há {{.DaysOverdue}} dias
 
-Exmo(a). {{.ClientName}},
+Prezado(a) {{.ClientName}},
 
-A fatura {{.InvoiceNumber}} ({{.Principal}}) está vencida desde {{.DueDate}}, há {{.DaysOverdue}} dias, e já enviámos um lembrete anterior.
-Pedimos o pagamento nos próximos 7 dias. Caso contrário, passaremos a exigir os juros de mora e a indemnização previstos na lei para transações comerciais.
+A fatura {{.InvoiceNumber}} ({{.Principal}}) está vencida desde {{.DueDate}}, há {{.DaysOverdue}} dias, e já enviamos um lembrete anterior.
+Pedimos o pagamento em até 7 dias. Caso contrário, passaremos a cobrar a multa e os juros de mora previstos em contrato.
 
-Cumprimentos,
+Atenciosamente,
 {{.SenderName}}`,
-			latepay.StageFormal: `Assunto: Interpelação formal — fatura {{.InvoiceNumber}}
+			latepay.StageFormal: `Assunto: Notificação de cobrança — fatura {{.InvoiceNumber}}
 
-Exmo(a). {{.ClientName}},
+Prezado(a) {{.ClientName}},
 
-A fatura {{.InvoiceNumber}} está vencida desde {{.DueDate}} ({{.DaysOverdue}} dias). Nos termos da Diretiva 2011/7/UE e da legislação nacional que a transpõe, são devidos:
+A fatura {{.InvoiceNumber}} está vencida desde {{.DueDate}} ({{.DaysOverdue}} dias). Conforme o combinado entre as partes, são devidos:
 
-  Capital em dívida ............. {{.Principal}}
-  Juros de mora ({{.AnnualRate}} ao ano) ... {{.Interest}}
-  Indemnização por custos de cobrança ... {{.Compensation}}
+  Valor original ................ {{.Principal}}
+  Multa moratória ({{.MultaRate}}) ...... {{.Multa}}
+  Juros de mora ({{.JurosRate}}) ... {{.Juros}}
   ---------------------------------------
-  Total a pagar ................. {{.Total}}
+  Total atualizado .............. {{.Total}}
 
-Solicitamos o pagamento integral no prazo de 8 dias. Findo o prazo, reservamo-nos o direito de recorrer aos meios legais, incluindo a injunção, sem aviso adicional.
+Solicitamos o pagamento integral em até 8 dias. Decorrido o prazo, reservamo-nos o direito de adotar as medidas cabíveis, incluindo protesto do título e cobrança judicial.
 
-Os juros continuam a vencer-se até ao pagamento efetivo.
+Os juros continuam a incidir até o pagamento efetivo.
 
 {{.SenderName}}`,
 		},
@@ -108,7 +109,7 @@ Best regards,
 Hi {{.ClientName}},
 
 A quick note: invoice {{.InvoiceNumber}} ({{.Principal}}) was due on {{.DueDate}} and we have not yet received payment ({{.DaysOverdue}} day(s) overdue).
-Could you let us know when to expect it? If you have already paid, please send the remittance advice.
+Could you let us know when to expect it? If you have already paid, please send the proof of payment.
 
 Best regards,
 {{.SenderName}}`,
@@ -117,23 +118,23 @@ Best regards,
 Dear {{.ClientName}},
 
 Invoice {{.InvoiceNumber}} ({{.Principal}}) has been overdue since {{.DueDate}} ({{.DaysOverdue}} days) and we already sent a previous reminder.
-Please pay within 7 days. Otherwise we will claim statutory late-payment interest and compensation for commercial transactions.
+Please pay within 7 days. Otherwise we will charge the late fee and default interest provided for in the contract.
 
 Best regards,
 {{.SenderName}}`,
-			latepay.StageFormal: `Subject: Formal demand — invoice {{.InvoiceNumber}}
+			latepay.StageFormal: `Subject: Payment demand — invoice {{.InvoiceNumber}}
 
 Dear {{.ClientName}},
 
-Invoice {{.InvoiceNumber}} has been overdue since {{.DueDate}} ({{.DaysOverdue}} days). Under Directive 2011/7/EU and the national law implementing it, the following is due:
+Invoice {{.InvoiceNumber}} has been overdue since {{.DueDate}} ({{.DaysOverdue}} days). As agreed between the parties, the following is due:
 
-  Outstanding principal ............... {{.Principal}}
-  Late-payment interest ({{.AnnualRate}} p.a.) ... {{.Interest}}
-  Fixed recovery-cost compensation .... {{.Compensation}}
+  Original amount ..................... {{.Principal}}
+  Late fee ({{.MultaRate}}) ................... {{.Multa}}
+  Default interest ({{.JurosRate}}) ... {{.Juros}}
   ---------------------------------------
   Total due ........................... {{.Total}}
 
-Please pay in full within 8 days. Failing that, we reserve the right to pursue legal remedies without further notice.
+Please pay in full within 8 days. Failing that, we reserve the right to take the appropriate legal measures without further notice.
 
 Interest continues to accrue until payment is made.
 

@@ -1,15 +1,16 @@
 # Devido
 
-Ferramenta web para **freelancers e microempresas da UE cobrarem faturas em atraso**: calcula os juros de mora e a indemnização fixa da [Diretiva 2011/7/UE](https://www.legislation.gov.uk/eudr/2011/7/body), indica o estágio de cobrança de cada fatura e gera a carta certa (português ou inglês).
+Ferramenta web para **freelancers, MEIs e pequenas empresas cobrarem faturas atrasadas no Brasil**: calcula a multa e os juros de mora do seu contrato (em R$), indica a fase de cobrança de cada fatura e gera a mensagem certa, pronta para copiar, enviar pelo WhatsApp ou abrir no e-mail.
 
-- Independente de Xero/QuickBooks: introduza as faturas em segundos.
-- Dinheiro em **centavos inteiros** (sem erros de vírgula flutuante), regras da diretiva testadas.
+- Independente de ERP: cadastre as faturas em segundos.
+- Dinheiro em **centavos inteiros** (sem erro de ponto flutuante), cálculo testado em Go e JavaScript com os mesmos vetores.
 - Binário único, SQLite embutido (sem CGO), HTML renderizado no servidor (sem build de frontend).
-- Segurança por omissão: sessões, CSRF, CSP estrita, bcrypt, limite de tentativas.
+- Poppins e ícones Lucide servidos localmente: sem CDN, sem rastreamento, CSP estrita.
+- Segurança por padrão: sessões, CSRF, CSP estrita, bcrypt, limite de tentativas.
 
-> **Estado:** MVP. A procura de mercado é uma hipótese inferida de pesquisa — leia [docs/research.md](docs/research.md) antes de investir mais. Não constitui aconselhamento jurídico.
+> **Estado:** MVP. A demanda de mercado é uma hipótese inferida de pesquisa; leia [docs/research.md](docs/research.md) antes de investir mais. Não constitui aconselhamento jurídico.
 
-## Arranque rápido
+## Início rápido
 
 Requisitos: Go 1.26+ (ou Docker).
 
@@ -22,40 +23,45 @@ Com Docker:
 
 ```bash
 docker build -t devido .
-docker run --rm -p 8080:8080 -v devido-data:/data \
-  -e DEVIDO_REFERENCE_RATE=2.65 -e DEVIDO_SECURE_COOKIES=false devido
+docker run --rm -p 8080:8080 -v devido-data:/data -e DEVIDO_SECURE_COOKIES=false devido
 ```
 
-Em produção, sirva **sempre por HTTPS** (proxy reverso) e deixe `DEVIDO_SECURE_COOKIES=true` (valor por omissão).
+Em produção, sirva **sempre por HTTPS** (proxy reverso) e deixe `DEVIDO_SECURE_COOKIES=true` (padrão).
 
 ## Publicar
 
 - **Site + calculadora grátis:** GitHub Pages (`site/`), publicado por GitHub Actions.
-- **Aplicação (Go + SQLite):** Docker / Fly.io — ver [docs/deploy.md](docs/deploy.md).
+- **Aplicação (Go + SQLite):** Docker / Fly.io (região São Paulo), ver [docs/deploy.md](docs/deploy.md).
 
 ## Configuração
 
-| Variável | Omissão | Descrição |
+| Variável | Padrão | Descrição |
 |---|---|---|
 | `DEVIDO_ADDR` | `127.0.0.1:8080` | Endereço de escuta |
-| `DEVIDO_DB` | `devido.db` | Ficheiro SQLite |
-| `DEVIDO_REFERENCE_RATE` | `2.65` | Taxa de referência do BCE em %, a do semestre aplicável. **Mantenha-a atualizada** |
+| `DEVIDO_DB` | `devido.db` | Arquivo SQLite |
 | `DEVIDO_SECURE_COOKIES` | `true` | Cookie `Secure` + HSTS (exige HTTPS) |
 | `DEVIDO_ALLOW_REGISTRATION` | `true` | Permite criar contas novas |
-| `DEVIDO_ALLOWED_ORIGINS` | — | Origens extra aceites em POST (vírgulas), ex.: o site no GitHub Pages. Em desenvolvimento, `localhost`/`127.0.0.1`/`[::1]` já são aceites |
+| `DEVIDO_ALLOWED_ORIGINS` | — | Origens extras aceitas em POST (vírgulas), ex.: o site no GitHub Pages. Em desenvolvimento, `localhost`/`127.0.0.1`/`[::1]` já são aceitos |
 | `DEVIDO_CLIENT_IP_HEADER` | — | Cabeçalho do proxy com o IP real (ex.: `Fly-Client-IP`), para o limite de tentativas |
+
+Multa e juros **não** são configuração do servidor: cada fatura guarda os do seu contrato (padrão sugerido: 2% e 1% ao mês).
 
 ## Como funciona o cálculo
 
-`juros = capital × (referência + 8 p.p.) × dias / 365` (juros simples, arredondados ao centavo, a partir do dia seguinte ao vencimento) e `40 EUR` de indemnização fixa quando há atraso. Detalhes e limitações em [docs/architecture.md](docs/architecture.md).
+- `multa = valor × multa%`, cobrada uma única vez quando há atraso.
+- `juros = valor × juros%/mês × dias ÷ 30` (juros simples pro rata die), ambos arredondados ao centavo (meio para cima), contando a partir do dia seguinte ao vencimento.
+
+Exemplo: R$ 1.000,00 com 29 dias de atraso, 2% e 1% ao mês: multa R$ 20,00 + juros R$ 9,67 = **R$ 1.029,67**. Detalhes e limitações em [docs/architecture.md](docs/architecture.md).
 
 ## Documentação
 
-- [Pesquisa de mercado e escolha da ideia](docs/research.md)
+- [Pesquisa de mercado e base legal](docs/research.md)
 - [Arquitetura e decisões técnicas](docs/architecture.md)
 - [Segurança](docs/security.md)
 - [Design e UX](docs/design.md)
 - [Publicar](docs/deploy.md)
-- [Guia de utilização](docs/usage.md)
+- [Guia de uso](docs/usage.md)
 - [Roadmap](docs/roadmap.md)
 - [Contribuir e fluxo Git](CONTRIBUTING.md)
+
+Licenças de terceiros: Poppins (SIL OFL 1.1) e Lucide (ISC) em [third_party/](third_party/).

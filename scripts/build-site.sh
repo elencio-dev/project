@@ -14,7 +14,8 @@ out=dist/site
 rm -rf "$out"
 mkdir -p "$out"
 cp site/index.html site/site.js "$out"/
-cp internal/web/static/app.css internal/web/static/calc.js internal/web/static/favicon.svg "$out"/
+cp internal/web/static/app.css internal/web/static/calc.js internal/web/static/favicon.svg internal/web/static/icons.svg "$out"/
+cp -r internal/web/static/fonts "$out"/fonts
 printf 'window.DEVIDO = { appUrl: "%s" };\n' "$url" > "$out/config.js"
 touch "$out/.nojekyll"
 echo "site gerado em $out (APP_URL='$url')"

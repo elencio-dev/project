@@ -4,13 +4,14 @@ document.addEventListener('submit', function (e) {
   if (msg && !window.confirm(msg)) e.preventDefault();
 });
 
-// Letra: copiar texto
+// Mensagem: copiar texto
 var copy = document.getElementById('copy');
 if (copy) {
   copy.addEventListener('click', function () {
     var t = document.getElementById('letter');
     t.select();
-    var done = function () { copy.textContent = 'Copiado ✓'; setTimeout(function () { copy.textContent = 'Copiar texto'; }, 2000); };
+    var label = copy.querySelector('span');
+    var done = function () { label.textContent = 'Copiado!'; setTimeout(function () { label.textContent = 'Copiar texto'; }, 2000); };
     if (navigator.clipboard) navigator.clipboard.writeText(t.value).then(done, function () { document.execCommand('copy'); done(); });
     else { document.execCommand('copy'); done(); }
   });

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -174,5 +175,48 @@ func TestDeleteUserCascades(t *testing.T) {
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM invoices`).Scan(&n)
 	if n != 0 {
 		t.Error("foreign keys devem estar ativas (ON DELETE CASCADE)")
+	}
+}
+
+func TestInvoiceRatesRoundTrip(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	uid := mkUser(t, s, "r@x.com")
+	id, err := s.CreateInvoice(ctx, Invoice{UserID: uid, Number: "1", Client: "c", AmountCents: 100,
+		MultaBP: 250, JurosBP: 175, IssueDate: d("2026-01-01"), DueDate: d("2026-01-31")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetInvoice(ctx, uid, id)
+	if err != nil || got.MultaBP != 250 || got.JurosBP != 175 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if _, err := s.CreateInvoice(ctx, Invoice{UserID: uid, Number: "2", Client: "c", AmountCents: 100,
+		MultaBP: 10001, IssueDate: d("2026-01-01"), DueDate: d("2026-01-31")}); err == nil {
+		t.Error("multa acima de 100% deveria ser rejeitada pela base")
+	}
+}
+
+func TestMigrateAddsRateColumns(t *testing.T) {
+	path := t.TempDir() + "/old.db"
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = old.Exec(`CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, number TEXT NOT NULL, client TEXT NOT NULL, amount_cents INTEGER NOT NULL, issue_date TEXT NOT NULL, due_date TEXT NOT NULL, paid_at TEXT, created_at TEXT NOT NULL);
+INSERT INTO users VALUES(1,'a@x.com','A','h','2026-01-01');
+INSERT INTO invoices VALUES(1,1,'FT','c',5000,'2026-01-01','2026-01-31',NULL,'2026-01-01');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, err := s.GetInvoice(context.Background(), 1, 1)
+	if err != nil || got.MultaBP != 200 || got.JurosBP != 100 {
+		t.Fatalf("migração: got %+v, %v", got, err)
 	}
 }
