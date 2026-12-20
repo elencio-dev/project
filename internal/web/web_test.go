@@ -24,7 +24,7 @@ func newTestServer(t *testing.T, mod func(*Config)) *httptest.Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	cfg := Config{ReferenceRateBP: 265, AllowRegistration: true, BcryptCost: 4,
+	cfg := Config{AllowRegistration: true, BcryptCost: 4,
 		Now: func() time.Time { return fixedNow }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	if mod != nil {
 		mod(&cfg)
@@ -76,7 +76,7 @@ func csrfToken(t *testing.T, c *http.Client, ts *httptest.Server) string {
 func addInvoice(t *testing.T, c *http.Client, ts *httptest.Server, number, due string) {
 	t.Helper()
 	r, err := c.PostForm(ts.URL+"/invoices/new", url.Values{"csrf": {csrfToken(t, c, ts)}, "number": {number}, "client": {"ACME <b>Lda</b>"},
-		"amount": {"1000,00"}, "issue": {"2026-01-01"}, "due": {due}})
+		"amount": {"1.000,00"}, "multa": {"2"}, "juros": {"1"}, "issue": {"2026-01-01"}, "due": {due}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,13 +100,43 @@ func TestParseMoney(t *testing.T) {
 }
 
 func TestFormatMoney(t *testing.T) {
-	for in, want := range map[int64]string{0: "0,00 EUR", 5: "0,05 EUR", 123456: "1.234,56 EUR", 100000000: "1.000.000,00 EUR"} {
+	for in, want := range map[int64]string{0: "R$ 0,00", 5: "R$ 0,05", 123456: "R$ 1.234,56", 100000000: "R$ 1.000.000,00"} {
 		if got := FormatMoney(in); got != want {
 			t.Errorf("%d: got %q, want %q", in, got, want)
 		}
 	}
-	if FormatPercentBP(1065) != "10,65%" {
-		t.Error("FormatPercentBP")
+	for in, want := range map[int]string{200: "2%", 100: "1%", 150: "1,5%", 1065: "10,65%", 0: "0%", 5: "0,05%"} {
+		if got := FormatPercentBP(in); got != want {
+			t.Errorf("FormatPercentBP(%d) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestParseMoneyBrazilianFormats(t *testing.T) {
+	ok := map[string]int64{"1234,56": 123456, "1.234,56": 123456, "1234.56": 123456, "R$ 1.000,00": 100000, "1 234,5": 123450, "10": 1000, "0,01": 1}
+	for in, want := range ok {
+		if got, err := ParseMoney(in); err != nil || got != want {
+			t.Errorf("%q: got %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "-5", "abc", "1,234,56", "1,234", "1.234", "0", "0,00", "1e3", "+5", "99999999999999"} {
+		if _, err := ParseMoney(in); err == nil {
+			t.Errorf("%q devia falhar", in)
+		}
+	}
+}
+
+func TestParsePercentBP(t *testing.T) {
+	ok := map[string]int{"2": 200, "2,5": 250, "1.25": 125, "0": 0, "10%": 1000, "100": 10000}
+	for in, want := range ok {
+		if got, err := ParsePercentBP(in); err != nil || got != want {
+			t.Errorf("%q: got %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "x", "-1", "101", "1,234", "1,2,3"} {
+		if _, err := ParsePercentBP(in); err == nil {
+			t.Errorf("%q devia falhar", in)
+		}
 	}
 }
 
@@ -138,10 +168,10 @@ func TestFullFlowOverdueInterestAndEscaping(t *testing.T) {
 	ts := newTestServer(t, nil)
 	c := client(t)
 	register(t, c, ts, "ana@example.com")
-	addInvoice(t, c, ts, "FT 1", "2026-01-31") // vencida há 29 dias em 2026-03-01 -> 1000 EUR * 10,65% * 29/365 = 8,46
+	addInvoice(t, c, ts, "FT 1", "2026-01-31") // vencida há 29 dias em 2026-03-01 -> multa 2% = 20,00; juros 1% a.m. * 29/30 = 9,67
 	r, _ := c.Get(ts.URL + "/invoices")
 	html := body(t, r)
-	for _, want := range []string{"FT 1", "Atraso de 29 dia(s)", "8,46 EUR", "1.048,46 EUR", "Interpelação formal"} {
+	for _, want := range []string{"FT 1", "Atraso de 29 dia(s)", "R$ 20,00", "R$ 9,67", "R$ 1.029,67", "Notificação formal"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("dashboard sem %q", want)
 		}
@@ -152,7 +182,7 @@ func TestFullFlowOverdueInterestAndEscaping(t *testing.T) {
 	// carta
 	r, _ = c.Get(ts.URL + "/invoices/1/letter?lang=en")
 	letter := body(t, r)
-	if r.StatusCode != 200 || !strings.Contains(letter, "Formal demand") || !strings.Contains(letter, "1.048,46 EUR") {
+	if r.StatusCode != 200 || !strings.Contains(letter, "Payment demand") || !strings.Contains(letter, "R$ 1.029,67") || !strings.Contains(letter, "1% ao mês") {
 		t.Errorf("carta inesperada (%d)", r.StatusCode)
 	}
 }
@@ -161,7 +191,7 @@ func TestCSRFRequiredOnPost(t *testing.T) {
 	ts := newTestServer(t, nil)
 	c := client(t)
 	register(t, c, ts, "ana@example.com")
-	r, _ := c.PostForm(ts.URL+"/invoices/new", url.Values{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}})
+	r, _ := c.PostForm(ts.URL+"/invoices/new", url.Values{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "multa": {"2"}, "juros": {"1"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}})
 	if r.StatusCode != http.StatusForbidden {
 		t.Errorf("sem csrf devia ser 403, got %d", r.StatusCode)
 	}
@@ -304,10 +334,13 @@ func TestInvoiceValidation(t *testing.T) {
 	register(t, c, ts, "ana@example.com")
 	tok := csrfToken(t, c, ts)
 	bad := []url.Values{
-		{"number": {""}, "client": {"c"}, "amount": {"1"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}},
-		{"number": {"1"}, "client": {"c"}, "amount": {"-1"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}},
-		{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "issue": {"2026-02-01"}, "due": {"2026-01-31"}},
-		{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "issue": {"xx"}, "due": {"2026-01-31"}},
+		{"number": {""}, "client": {"c"}, "amount": {"1"}, "multa": {"2"}, "juros": {"1"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}},
+		{"number": {"1"}, "client": {"c"}, "amount": {"-1"}, "multa": {"2"}, "juros": {"1"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}},
+		{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "multa": {"2"}, "juros": {"1"}, "issue": {"2026-02-01"}, "due": {"2026-01-31"}},
+		{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "multa": {"2"}, "juros": {"1"}, "issue": {"xx"}, "due": {"2026-01-31"}},
+		{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "multa": {"101"}, "juros": {"1"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}},
+		{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "multa": {"2"}, "juros": {"abc"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}},
+		{"number": {"1"}, "client": {"c"}, "amount": {"1"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}}, // sem multa/juros
 	}
 	for i, v := range bad {
 		v.Set("csrf", tok)
@@ -399,7 +432,7 @@ func TestDemoDataFiltersAndFlash(t *testing.T) {
 	c := client(t)
 	register(t, c, ts, "ana@example.com")
 	r, _ := c.Get(ts.URL + "/invoices")
-	if h := body(t, r); !strings.Contains(h, "Ver com dados de exemplo") || !strings.Contains(h, "Ainda não tem faturas") {
+	if h := body(t, r); !strings.Contains(h, "Ver com dados de exemplo") || !strings.Contains(h, "Você ainda não tem faturas") {
 		t.Error("estado vazio sem convite para dados de exemplo")
 	}
 	tok := csrfToken(t, c, ts)
@@ -440,11 +473,14 @@ func TestLetterStageAndMailto(t *testing.T) {
 	addInvoice(t, c, ts, "FT 9", "2026-01-31") // 29 dias -> formal
 	r, _ := c.Get(ts.URL + "/invoices/1/letter")
 	h := body(t, r)
-	if !strings.Contains(h, `class="now" aria-current="step">Interpelação formal`) || !strings.Contains(h, `class="done">Lembrete cordial`) {
+	if !strings.Contains(h, `class="now" aria-current="step">Notificação formal`) || !strings.Contains(h, `class="done">Lembrete cordial`) {
 		t.Error("stepper de estágios incorreto")
 	}
-	if !strings.Contains(h, "mailto:?subject=Interpela") || !strings.Contains(h, "&amp;body=") {
+	if !strings.Contains(h, "mailto:?subject=Notifica") || !strings.Contains(h, "&amp;body=") {
 		t.Errorf("link mailto em falta")
+	}
+	if !strings.Contains(h, "https://wa.me/?text=") {
+		t.Error("link do WhatsApp em falta")
 	}
 	// não vencida: aviso em vez do stepper
 	addInvoice(t, c, ts, "FT 10", "2026-06-30")
@@ -487,5 +523,57 @@ func TestRateLimitUsesTrustedClientIPHeader(t *testing.T) {
 	// valor inválido no cabeçalho é ignorado (cai para RemoteAddr)
 	if got := send("não-é-ip"); got == http.StatusForbidden {
 		t.Errorf("cabeçalho inválido não devia causar 403")
+	}
+}
+
+func TestCustomContractRatesAreUsed(t *testing.T) {
+	ts := newTestServer(t, nil)
+	c := client(t)
+	register(t, c, ts, "ana@example.com")
+	// R$ 1.000, multa 5%, juros 2% ao mês, 29 dias: multa 50,00; juros 19,33 (1000*2%*29/30 = 19,333)
+	r, err := c.PostForm(ts.URL+"/invoices/new", url.Values{"csrf": {csrfToken(t, c, ts)}, "number": {"X1"}, "client": {"Cli"},
+		"amount": {"1.000,00"}, "multa": {"5"}, "juros": {"2"}, "issue": {"2026-01-01"}, "due": {"2026-01-31"}})
+	if err != nil || r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("criar: %v %v", err, r)
+	}
+	h := body(t, mustGet(t, c, ts.URL+"/invoices"))
+	for _, want := range []string{"R$ 50,00", "R$ 19,33", "R$ 1.069,33"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("dashboard sem %q", want)
+		}
+	}
+}
+
+func mustGet(t *testing.T, c *http.Client, u string) *http.Response {
+	t.Helper()
+	r, err := c.Get(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestStaticAssetsAndIcons(t *testing.T) {
+	ts := newTestServer(t, nil)
+	for path, wantType := range map[string]string{
+		"/static/fonts/poppins-400.woff2": "font/woff2",
+		"/static/icons.svg":               "image/svg+xml",
+	} {
+		r := mustGet(t, http.DefaultClient, ts.URL+path)
+		if r.StatusCode != 200 {
+			t.Errorf("%s: %d", path, r.StatusCode)
+			continue
+		}
+		if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, wantType) {
+			t.Errorf("%s: content-type %q, want %q", path, ct, wantType)
+		}
+		if cc := r.Header.Get("Cache-Control"); !strings.Contains(cc, "max-age") {
+			t.Errorf("%s: sem cache (%q)", path, cc)
+		}
+		r.Body.Close()
+	}
+	css := body(t, mustGet(t, http.DefaultClient, ts.URL+"/static/app.css"))
+	if !strings.Contains(css, "font-family:Poppins") || !strings.Contains(css, "--font:Poppins") {
+		t.Error("CSS deve usar Poppins")
 	}
 }

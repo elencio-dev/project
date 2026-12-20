@@ -1,13 +1,13 @@
 {{define "content"}}
 <div class="page-head">
   <h1>Faturas</h1>
-  <a class="btn" href="/invoices/new">+ Nova fatura</a>
+  <a class="btn" href="/invoices/new">{{template "icon" "plus"}}Nova fatura</a>
 </div>
 {{if .Data.Empty}}
 <div class="empty">
-  <div class="ic" aria-hidden="true">🧾</div>
-  <h2>Ainda não tem faturas</h2>
-  <p class="muted">Adicione a primeira para ver os juros e a carta de cobrança. Prefere ver primeiro como funciona?</p>
+  <div class="ic" aria-hidden="true">{{template "icon" "inbox"}}</div>
+  <h2>Você ainda não tem faturas</h2>
+  <p class="muted">Adicione a primeira para ver multa, juros e a mensagem de cobrança. Prefere ver como funciona antes?</p>
   <div class="cta-row">
     <a class="btn" href="/invoices/new">Adicionar fatura</a>
     <form method="post" action="/invoices/demo" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn ghost">Ver com dados de exemplo</button></form>
@@ -15,12 +15,11 @@
 </div>
 {{else}}
 <section class="stats" aria-label="Resumo">
-  <div class="stat hero-stat"><span>Total reclamável hoje</span><strong class="money">{{.Data.Claimable}}</strong><small>capital + juros + indemnização</small></div>
+  <div class="stat hero-stat"><span>Total reclamável hoje</span><strong class="money">{{.Data.Claimable}}</strong><small>valor + multa + juros</small></div>
   <div class="stat"><span>Por receber</span><strong class="money">{{.Data.Outstanding}}</strong></div>
   <div class="stat late"><span>Em atraso</span><strong>{{.Data.OverdueCount}}</strong><small>fatura(s)</small></div>
-  <div class="stat"><span>Juros + indemnização</span><strong class="money">{{.Data.Interest}}</strong><small>+ {{.Data.Compensation}}</small></div>
+  <div class="stat"><span>Multa + juros</span><strong class="money">{{.Data.Encargos}}</strong><small>{{.Data.Multa}} de multa + {{.Data.Juros}} de juros</small></div>
 </section>
-<p class="muted small">Taxa de mora aplicada: <b>{{.Data.Rate.Annual}}</b> ao ano (referência BCE {{.Data.Rate.Reference}} + 8 p.p.).</p>
 <nav class="filters" aria-label="Filtrar faturas">
   <a href="/invoices"{{if eq .Data.Filter ""}} aria-current="true"{{end}}>Todas <span class="n">{{.Data.Counts.All}}</span></a>
   <a href="/invoices?f=late"{{if eq .Data.Filter "late"}} aria-current="true"{{end}}>Em atraso <span class="n">{{.Data.Counts.Late}}</span></a>
@@ -30,7 +29,7 @@
 {{if .Data.Rows}}
 <div class="table-wrap">
 <table>
-<thead><tr><th>Cliente</th><th>Vencimento</th><th>Estado e próximo passo</th><th class="r">Valor</th><th class="r">Total a cobrar</th><th></th></tr></thead>
+<thead><tr><th>Cliente</th><th>Vencimento</th><th>Situação</th><th class="r">Valor</th><th class="r">Total a cobrar</th><th></th></tr></thead>
 <tbody>
 {{range .Data.Rows}}
 <tr class="is-{{.Kind}}">
@@ -41,10 +40,10 @@
   <td data-label="Total a cobrar" class="r money">{{if .Paid}}—{{else}}<b>{{.Total}}</b>{{end}}</td>
   <td class="cell-actions"><div class="row-actions">
     {{if not .Paid}}
-      <a class="btn sm {{if eq .Kind "late"}}{{else}}secondary{{end}}" href="/invoices/{{.ID}}/letter">{{if eq .Kind "late"}}Cobrar{{else}}Ver carta{{end}}</a>
-      <form method="post" action="/invoices/{{.ID}}/paid" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm ghost" title="Marcar como paga" aria-label="Marcar fatura {{.Number}} como paga">✓ Paga</button></form>
+      <a class="btn sm {{if eq .Kind "late"}}{{else}}secondary{{end}}" href="/invoices/{{.ID}}/letter">{{template "icon" "send"}}{{if eq .Kind "late"}}Cobrar{{else}}Mensagem{{end}}</a>
+      <form method="post" action="/invoices/{{.ID}}/paid" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm ghost" title="Marcar como paga" aria-label="Marcar fatura {{.Number}} como paga">{{template "icon" "check"}}Paga</button></form>
     {{end}}
-    <form method="post" action="/invoices/{{.ID}}/delete" class="inline" data-confirm="Apagar esta fatura? Esta ação não pode ser desfeita."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm danger-ghost" title="Apagar" aria-label="Apagar fatura {{.Number}}">🗑</button></form>
+    <form method="post" action="/invoices/{{.ID}}/delete" class="inline" data-confirm="Excluir esta fatura? Esta ação não pode ser desfeita."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="btn sm danger-ghost" title="Excluir" aria-label="Excluir fatura {{.Number}}">{{template "icon" "trash-2"}}</button></form>
   </div></td>
 </tr>
 {{end}}

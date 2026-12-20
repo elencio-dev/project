@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"path"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +32,6 @@ const (
 
 // Config reúne as opções do servidor.
 type Config struct {
-	ReferenceRateBP   int           // taxa de referência do BCE em pontos-base
 	AllowRegistration bool          // permite criar contas novas
 	SecureCookies     bool          // marca o cookie como Secure e envia HSTS (usar com HTTPS)
 	BcryptCost        int           // 0 = custo por omissão (12)
@@ -51,7 +49,7 @@ type Server struct {
 	pages   map[string]*template.Template
 	handler http.Handler
 	limiter *rateLimiter
-	dummy   []byte // hash falso para igualar o tempo de login de utilizadores inexistentes
+	dummy   []byte // hash falso para igualar o tempo de login de usuários inexistentes
 }
 
 // New cria o servidor.
@@ -163,7 +161,9 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		if s.cfg.SecureCookies {
 			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
-		if path.Dir(r.URL.Path) != "/static" {
+		if strings.HasPrefix(r.URL.Path, "/static/") {
+			h.Set("Cache-Control", "public, max-age=3600")
+		} else {
 			h.Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(w, r)

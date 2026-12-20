@@ -27,7 +27,7 @@ Modelo de ameaça resumido para um serviço público com contas e dados financei
 ## Limitações conhecidas
 
 - O limite de tentativas é em memória (por processo); não protege instalações com várias réplicas.
-- Sem verificação de e-mail, recuperação de palavra-passe nem 2FA.
+- Sem verificação de e-mail, recuperação de senha nem 2FA.
 - Os pedidos de login/registo não levam token CSRF (não há sessão); a defesa é `SameSite=Lax` + verificação de `Origin`.
 
 Para reportar vulnerabilidades, abra um *security advisory* privado no repositório do GitHub.
