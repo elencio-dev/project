@@ -1,0 +1,19 @@
+name: Problema
+description: Algo não funcionou como esperado
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Falhas de segurança não devem ser descritas aqui; veja o SECURITY.md. Remova o token dos links e dados pessoais dos caminhos.
+  - type: textarea
+    id: what
+    attributes: { label: O que aconteceu e o que você esperava }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: Passos para reproduzir }
+    validations: { required: true }
+  - type: input
+    id: env
+    attributes: { label: Sistema e versão ou commit, placeholder: "WSL2 Ubuntu 24.04, commit abc1234" }
+    validations: { required: true }

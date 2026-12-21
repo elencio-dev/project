@@ -23,10 +23,10 @@ Pessoa desenvolvedora com vários projetos e ferramentas (Node, Go, Rust, Python
 |---|---|
 | F1 | Escanear caches conhecidos (catálogo versionado no código) e medir o espaço real (blocos, hardlinks contados uma vez). |
 | F2 | Encontrar `node_modules`, `target` (Cargo/Maven) e `.venv`/`venv` de projetos **sem atividade há N dias** (14/30/90/180). |
-| F3 | Ler o uso do Docker e oferecer **três** limpezas fixas (build cache, containers parados, imagens sem uso). |
+| F3 | Ler o uso do Docker e oferecer **três** limpezas fixas (build cache, containers parados, imagens sem uso), mostrando os nomes e removendo só o que foi visto no escaneamento. |
 | F4 | Mostrar o espaço dos discos (`/` e `C:` no WSL) com alerta quando quase cheios. |
 | F5 | Seleção por item, atalho "Selecionar seguros", confirmação modal com lista e aceite explícito. |
-| F6 | Resultado com o total liberado e o erro de cada item que falhou. |
+| F6 | Resultado com o espaço liberado medido no disco e o erro de cada item que falhou. |
 | F7 | CLI `faxina scan` somente-leitura (texto ou JSON). |
 
 ## Requisitos não funcionais
@@ -37,7 +37,7 @@ Segurança (ver [security.md](security.md)), acessibilidade (WCAG AA, teclado, f
 - **Interface web local** em vez de TUI: tabela com seleção, barras e diálogo de confirmação são mais claros para uma ferramenta destrutiva.
 - **Lista fechada (allowlist)** de caches em vez de "achar tudo grande": o Faxina nunca sugere apagar algo que não sabe regenerar.
 - **Projetos só quando "parados"** e com arquivo-prova (`package.json`, `Cargo.toml`, `pyvenv.cfg`).
-- **Docker via CLI com comandos fixos**, sem entrada do usuário.
+- **Docker via CLI**, só com IDs que o próprio Docker informou, sem entrada do usuário.
 
 ## Métrica de sucesso
 Espaço liberado por execução e zero arquivos do usuário apagados por engano (garantido por testes de regressão).
