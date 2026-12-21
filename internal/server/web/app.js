@@ -6,7 +6,7 @@
   var SVG = 'http://www.w3.org/2000/svg';
 
   var state = { items: [], notes: [], selected: new Set(), filter: 'all', total: 0, busy: false };
-  var KINDS = { all: 'Todos', cache: 'Caches', project: 'Projetos', docker: 'Docker' };
+  var KINDS = { all: 'Todos', cache: 'Caches', project: 'Projetos', docker: 'Docker', leftover: 'Sobras' };
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -36,6 +36,17 @@
       if (!r.ok) return r.text().then(function (t) { throw new Error(t.trim() || ('Erro ' + r.status)); });
       return r.json();
     });
+  }
+
+  // Lista do que será removido de fato (nomes de containers e imagens), recolhida.
+  function contents(it) {
+    var d = el('details', 'contents');
+    d.appendChild(el('summary', null, 'Ver ' + it.contents.length + (it.contents.length === 1 ? ' nome' : ' nomes')));
+    var ul = el('ul');
+    it.contents.forEach(function (n) { ul.appendChild(el('li', null, n)); });
+    d.appendChild(ul);
+    d.addEventListener('click', function (e) { e.stopPropagation(); });
+    return d;
   }
 
   // ---------- discos ----------
@@ -149,6 +160,7 @@
       if (it.path) c1.appendChild(el('div', 'path', it.path));
       c1.appendChild(el('div', 'hint', it.detail));
       c1.appendChild(el('div', 'hint', 'Para recuperar: ' + it.hint));
+      if (it.contents) c1.appendChild(contents(it));
       var c2 = el('td');
       var bd = el('span', 'badge ' + (it.risk === 'seguro' ? 'safe' : 'caution'));
       bd.appendChild(icon(it.risk === 'seguro' ? 'shield-check' : 'triangle-alert'));
@@ -203,14 +215,16 @@
     $('dlg-n').textContent = sel.length + (sel.length === 1 ? ' item (' : ' itens (') + fmt(bytes) + ')';
     var list = $('dlg-list'); list.textContent = '';
     sel.forEach(function (it) {
-      var li = el('li'); li.appendChild(el('span', null, it.name + (it.group ? ' · ' + it.group : '')));
+      var li = el('li'); var nm = el('span', null, it.name + (it.group ? ' · ' + it.group : ''));
+      if (it.contents) nm.appendChild(contents(it));
+      li.appendChild(nm);
       li.appendChild(el('span', 's', fmt(it.bytes))); list.appendChild(li);
     });
     var caution = sel.filter(function (it) { return it.risk !== 'seguro'; });
     var cb = $('dlg-caution'); cb.textContent = ''; cb.hidden = caution.length === 0;
     if (caution.length) {
       cb.appendChild(el('strong', null, caution.length + (caution.length === 1 ? ' item exige atenção: ' : ' itens exigem atenção: ')));
-      cb.appendChild(document.createTextNode(caution.map(function (it) { return it.name; }).join(', ') + '. Recriar pode precisar de internet e tempo.'));
+      cb.appendChild(document.createTextNode(caution.map(function (it) { return it.name; }).join(', ') + '. Pode levar tempo, voltar com outras versões ou perder algo que só existe aqui.'));
     }
     $('ack').checked = false; $('confirm').disabled = true;
     dlg.showModal();
@@ -220,29 +234,38 @@
 
   function doClean() {
     var ids = Array.from(state.selected);
-    setBusy(true); setStatus('Apagando… isso pode levar alguns minutos.', true);
-    api('POST', '/api/clean', { ids: ids }).then(function (res) {
+    setBusy(true); setStatus('Apagando…', true);
+    api('POST', '/api/clean', { ids: ids }).then(pollClean).catch(fail);
+  }
+  function pollClean() {
+    api('GET', '/api/clean').then(function (st) {
+      if (st.state === 'running') {
+        var n = (st.results || []).length;
+        setStatus('Apagando ' + (n + 1 > st.total ? st.total : n + 1) + ' de ' + st.total + (st.current ? ' · ' + st.current : '') + '…', true);
+        setTimeout(pollClean, 400);
+        return;
+      }
       setBusy(false); setStatus('', false);
-      var gone = new Set(res.results.filter(function (r) { return !r.error; }).map(function (r) { return r.id; }));
-      state.items = state.items.filter(function (it) { return !gone.has(it.id); });
-      state.selected.clear(); state.total = state.items.reduce(function (s, it) { return s + it.bytes; }, 0);
-      renderDisks(res.disks);
-      showDone(res);
+      state.items = []; state.selected.clear();
+      loadDisks();
+      showDone(st);
     }).catch(fail);
   }
   function showDone(res) {
     $('results').hidden = true; $('bar').hidden = true; $('empty').hidden = true;
     var d = $('done'); d.textContent = ''; d.hidden = false;
     var h = el('div', 'done-hero');
-    h.appendChild(icon('circle-check', 'xl'));
+    var touched = (res.results || []).some(function (r) { return !r.error || r.partial; });
+    h.appendChild(icon(touched ? 'circle-check' : 'info', 'xl'));
     h.appendChild(el('div', 'big', fmt(res.freed)));
-    h.appendChild(el('p', 'muted', res.freed > 0 ? 'liberados no Linux.' : 'Nada foi apagado.'));
+    h.appendChild(el('p', 'muted', touched ? 'a mais de espaço livre, medido no disco. Estimativa dos itens: ' + fmt(res.estimated) + '.' : 'Nada foi apagado.'));
+    if (res.stopped) h.appendChild(el('p', 'muted', 'A limpeza foi interrompida; os itens restantes não foram tocados.'));
     d.appendChild(h);
     var ul = el('ul', 'res-list');
-    res.results.forEach(function (r) {
+    (res.results || []).forEach(function (r) {
       var li = el('li'); var l = el('span', null, r.name || r.id);
       if (r.error) l.appendChild(el('div', 'err', r.error));
-      li.appendChild(l); li.appendChild(el('span', 'size', r.error ? 'não apagado' : fmt(r.freed))); ul.appendChild(li);
+      li.appendChild(l); li.appendChild(el('span', 'size', r.partial ? 'em parte' : r.error ? 'não apagado' : '~' + fmt(r.bytes))); ul.appendChild(li);
     });
     d.appendChild(ul);
     var tip = el('div', 'callout'); tip.appendChild(icon('info'));
@@ -260,8 +283,12 @@
 
   // ---------- início ----------
   loadDisks();
-  api('GET', '/api/scan').then(function (st) {
+  function resumeScan() { return api('GET', '/api/scan').then(function (st) {
     if (st.state === 'running') { setBusy(true); $('empty').hidden = true; poll(); }
     else if (st.state === 'done' && st.result) { $('empty').hidden = true; finishScan(st); }
+  }); }
+  api('GET', '/api/clean').then(function (st) {
+    if (st.state !== 'running') return resumeScan();
+    setBusy(true); $('empty').hidden = true; pollClean();
   }).catch(function () {});
 })();

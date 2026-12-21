@@ -26,7 +26,8 @@ import (
 const usage = `Faxina — libere espaço em disco de caches e projetos parados.
 
 Uso:
-  faxina [serve] [--addr 127.0.0.1:0] [--roots DIR,DIR]   abre a interface web local
+  faxina [serve] [--addr 127.0.0.1:0] [--roots DIR,DIR] [--no-browser]
+                                                          abre a interface web local no navegador
   faxina scan    [--days 30] [--roots DIR,DIR] [--json]   lista o que pode ser liberado (não apaga nada)
 
 O Faxina só apaga pela interface web, depois de você marcar os itens e confirmar.`
@@ -55,17 +56,38 @@ func run(args []string) error {
 	return fmt.Errorf("comando desconhecido %q\n\n%s", cmd, usage)
 }
 
-func roots(flagVal, home string) []string {
+// roots devolve as pastas de projetos como caminhos absolutos e sem links simbólicos,
+// que é o formato que o escaneamento percorre e que a limpeza exige.
+func roots(flagVal, home string) ([]string, error) {
+	list := strings.Split(flagVal, ",")
 	if flagVal == "" {
-		return []string{home}
+		list = []string{home}
 	}
 	var out []string
-	for _, r := range strings.Split(flagVal, ",") {
-		if r = strings.TrimSpace(r); r != "" {
-			out = append(out, filepath.Clean(r))
+	for _, r := range list {
+		if r = strings.TrimSpace(r); r == "" {
+			continue
 		}
+		p := r
+		if p == "~" || strings.HasPrefix(p, "~/") { // o shell só expande o ~ no começo da lista
+			p = filepath.Join(home, p[1:])
+		}
+		p, err := filepath.Abs(p)
+		if err != nil {
+			return nil, fmt.Errorf("--roots: %w", err)
+		}
+		if p, err = filepath.EvalSymlinks(p); err != nil {
+			return nil, fmt.Errorf("--roots: não consegui abrir %q: %w", r, err)
+		}
+		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+			return nil, fmt.Errorf("--roots: %q não é uma pasta", r)
+		}
+		out = append(out, p)
 	}
-	return out
+	if len(out) == 0 {
+		return nil, errors.New("--roots: informe ao menos uma pasta")
+	}
+	return out, nil
 }
 
 func scan(args []string) error {
@@ -80,9 +102,13 @@ func scan(args []string) error {
 	if err != nil {
 		return err
 	}
+	dirs, err := roots(*rootsFlag, home)
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	sc := &scanner.Scanner{Home: home, Roots: roots(*rootsFlag, home), Run: dockerinfo.ExecRunner}
+	sc := &scanner.Scanner{Home: home, Roots: dirs, Run: dockerinfo.ExecRunner}
 	res, err := sc.Scan(ctx, *days, func(stage string, _ int) {
 		if stage != "" && !*asJSON {
 			fmt.Fprintln(os.Stderr, "…", stage)
@@ -111,6 +137,7 @@ func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	addr := fs.String("addr", "127.0.0.1:0", "endereço de escuta (somente loopback)")
 	rootsFlag := fs.String("roots", "", "pastas de projetos (padrão: HOME)")
+	noBrowser := fs.Bool("no-browser", false, "não abrir o navegador automaticamente")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -125,7 +152,11 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	srv, err := server.New(server.Config{Home: home, Roots: roots(*rootsFlag, home), Run: dockerinfo.ExecRunner})
+	dirs, err := roots(*rootsFlag, home)
+	if err != nil {
+		return err
+	}
+	srv, err := server.New(server.Config{Home: home, Roots: dirs, Run: dockerinfo.ExecRunner})
 	if err != nil {
 		return err
 	}
@@ -134,23 +165,33 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	_, port, _ := net.SplitHostPort(ln.Addr().String())
-	for _, h := range []string{"127.0.0.1", "localhost", "[::1]"} {
-		srv.AllowHost(net.JoinHostPort(strings.Trim(h, "[]"), port))
+	bound, port, _ := net.SplitHostPort(ln.Addr().String())
+	for _, h := range []string{bound, "127.0.0.1", "localhost", "::1"} {
+		srv.AllowHost(net.JoinHostPort(h, port))
 	}
-	fmt.Printf("Faxina rodando. Abra no navegador:\n\n  http://127.0.0.1:%s/?t=%s\n\nCtrl+C para encerrar.\n", port, srv.Token())
+	base := "http://" + net.JoinHostPort(bound, port) + "/?t="
+	fmt.Printf("Faxina rodando. Abra no navegador:\n\n  %s\n\nCtrl+C para encerrar.\n", base+srv.Token())
 
-	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go func() {
-		<-ctx.Done()
-		sh, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = hs.Shutdown(sh)
-	}()
-	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	served := make(chan error, 1)
+	go func() { served <- hs.Serve(ln) }()
+	if !*noBrowser {
+		if err := openBrowser(base + srv.Ticket()); err != nil {
+			fmt.Fprintf(os.Stderr, "faxina: não consegui abrir o navegador sozinho (%v); abra o link acima.\n", err)
+		}
 	}
-	return nil
+
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+	stop() // um segundo Ctrl+C encerra na hora
+	fmt.Fprintln(os.Stderr, "\nEncerrando; se houver limpeza em andamento, termino só o item atual. Ctrl+C de novo força a saída.")
+	srv.Close()
+	sh, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return hs.Shutdown(sh)
 }

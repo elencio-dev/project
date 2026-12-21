@@ -1,5 +1,8 @@
 // Package catalog lista caches de ferramentas de desenvolvimento conhecidos.
 //
+// O repositório do Maven (~/.m2/repository) fica de fora de propósito: ele mistura
+// downloads com artefatos do `mvn install`, que nenhum servidor devolve.
+//
 // Só entram diretórios que a própria ferramenta recria sozinha. Nada aqui é
 // calculado a partir de entrada do usuário: o Faxina nunca apaga um caminho
 // que não esteja nesta lista (ou que o pacote projects tenha validado).
@@ -9,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"path/filepath"
+	"runtime"
 
 	"github.com/elencio-dev/project/internal/model"
 )
@@ -22,9 +26,24 @@ type Rule struct {
 	Risk   model.Risk
 }
 
-// Rules devolve as regras embutidas.
-func Rules() []Rule {
-	return []Rule{
+// macPaths traz os caminhos que mudam no macOS; os demais são iguais aos do Linux.
+var macPaths = map[string]string{
+	".cache/pip":              "Library/Caches/pip",
+	".cache/go-build":         "Library/Caches/go-build",
+	".cache/ms-playwright":    "Library/Caches/ms-playwright",
+	".cache/trivy":            "Library/Caches/trivy",
+	".cache/typescript":       "Library/Caches/typescript",
+	".cache/vscode-cpptools":  "Library/Caches/vscode-cpptools",
+	".cache/dotslash":         "Library/Caches/dotslash",
+	".cache/yarn":             "Library/Caches/Yarn",
+	".local/share/pnpm/store": "Library/pnpm/store",
+}
+
+// Rules devolve as regras embutidas para o sistema atual.
+func Rules() []Rule { return rulesFor(runtime.GOOS) }
+
+func rulesFor(goos string) []Rule {
+	rules := []Rule{
 		{"Cache do npm", ".npm/_cacache", "Pacotes baixados pelo npm.", "O npm baixa de novo quando precisar.", model.RiskSafe},
 		{"Cache do npx", ".npm/_npx", "Pacotes temporários executados com npx.", "O npx baixa de novo ao rodar.", model.RiskSafe},
 		{"Cache do pip", ".cache/pip", "Wheels e pacotes Python baixados.", "O pip baixa de novo ao instalar.", model.RiskSafe},
@@ -41,8 +60,15 @@ func Rules() []Rule {
 		{"Cache de módulos do Go", "go/pkg/mod", "Dependências Go baixadas.", "Precisa de rede na próxima compilação.", model.RiskCaution},
 		{"Cache do Gradle", ".gradle/caches", "Dependências e artefatos do Gradle.", "Precisa de rede e a primeira build será lenta.", model.RiskCaution},
 		{"Registro do Cargo", ".cargo/registry", "Crates baixados pelo Cargo.", "Precisa de rede na próxima build.", model.RiskCaution},
-		{"Repositório local do Maven", ".m2/repository", "Dependências baixadas pelo Maven.", "Precisa de rede na próxima build.", model.RiskCaution},
 	}
+	if goos == "darwin" {
+		for i, r := range rules {
+			if p, ok := macPaths[r.Rel]; ok {
+				rules[i].Rel = p
+			}
+		}
+	}
+	return rules
 }
 
 // Abs devolve o caminho absoluto da regra para um HOME.

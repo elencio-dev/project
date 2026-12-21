@@ -103,9 +103,51 @@ func (e *env) scan(t *testing.T) scanState {
 	return scanState{}
 }
 
+// clean pede a limpeza e espera terminar.
+func (e *env) clean(t *testing.T, ids ...string) cleanState {
+	t.Helper()
+	body, _ := json.Marshal(map[string][]string{"ids": ids})
+	if r, b := e.post(t, "/api/clean", string(body)); r.StatusCode != 202 {
+		t.Fatalf("clean: %d %s", r.StatusCode, b)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		_, b := e.do(t, "GET", "/api/clean", "", nil)
+		var st cleanState
+		_ = json.Unmarshal([]byte(b), &st)
+		if st.State == "done" {
+			return st
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("limpeza não terminou")
+	return cleanState{}
+}
+
+func TestTicketWorksOnceAndExpires(t *testing.T) {
+	e := newEnv(t)
+	ticket := e.srv.Ticket()
+	if r, _ := e.do(t, "GET", "/?t="+ticket, "", nil); r.StatusCode != 200 {
+		t.Errorf("primeiro uso: %d", r.StatusCode)
+	}
+	if r, _ := e.do(t, "GET", "/?t="+ticket, "", nil); r.StatusCode != 401 {
+		t.Errorf("segundo uso: %d, esperava 401", r.StatusCode)
+	}
+	now := time.Now()
+	e.srv.cfg.Now = func() time.Time { return now }
+	ticket = e.srv.Ticket()
+	now = now.Add(ticketTTL + time.Second)
+	if e.srv.validToken(ticket) {
+		t.Error("ticket vencido não pode valer")
+	}
+	if e.srv.validToken("") || !e.srv.validToken(e.srv.Token()) {
+		t.Error("vazio nunca vale; o token do terminal continua valendo")
+	}
+}
+
 func TestRequiresTokenCookieAndHost(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/", "/api/system", "/api/scan"} {
+	for _, p := range []string{"/", "/api/system", "/api/scan", "/api/clean"} {
 		if r, _ := e.do(t, "GET", p, "", nil); r.StatusCode != 401 {
 			t.Errorf("%s sem sessão: %d, esperava 401", p, r.StatusCode)
 		}
@@ -167,33 +209,112 @@ func TestScanThenCleanOnlyKnownItems(t *testing.T) {
 		ids = append(ids, it.ID)
 	}
 	// ids inventados e caminhos nunca são aceitos
-	r, b := e.post(t, "/api/clean", `{"ids":["../../etc","inexistente"]}`)
-	if r.StatusCode != 200 || strings.Count(b, "item desconhecido") != 2 {
-		t.Errorf("ids inventados: %d %s", r.StatusCode, b)
+	bad := e.clean(t, "../../etc", "inexistente")
+	if len(bad.Results) != 2 || bad.Estimated != 0 {
+		t.Errorf("ids inventados: %+v", bad)
 	}
-	r, b = e.post(t, "/api/clean", `{"ids":["`+ids[0]+`"]}`)
-	if r.StatusCode != 200 {
-		t.Fatalf("clean: %d %s", r.StatusCode, b)
+	for _, res := range bad.Results {
+		if !strings.Contains(res.Error, "item desconhecido") {
+			t.Errorf("ids inventados: %+v", res)
+		}
 	}
-	var out struct {
-		Freed int64 `json:"freed"`
+	free := uint64(1000)
+	e.srv.cfg.Free = func() uint64 { free += 7; return free }
+	out := e.clean(t, ids[0], ids[0])
+	if len(out.Results) != 1 || out.Results[0].Error != "" || out.Estimated <= 0 {
+		t.Errorf("limpeza: %+v", out)
 	}
-	_ = json.Unmarshal([]byte(b), &out)
-	if out.Freed <= 0 {
-		t.Errorf("nada liberado: %s", b)
+	if out.Freed != 7 {
+		t.Errorf("liberado deve ser o medido no disco, got %d", out.Freed)
 	}
 	if _, err := os.Stat(filepath.Join(e.home, "Documentos", "tese.docx")); err != nil {
 		t.Fatal("arquivo do usuário foi apagado!")
 	}
-	_, b = e.do(t, "GET", "/api/scan", "", nil)
+	_, b := e.do(t, "GET", "/api/scan", "", nil)
 	var after scanState
 	_ = json.Unmarshal([]byte(b), &after)
 	if len(after.Result.Items) != 1 {
 		t.Errorf("item limpo devia sair da lista: %d", len(after.Result.Items))
 	}
 	// limpar de novo o mesmo id: já não está no registro
-	if _, b = e.post(t, "/api/clean", `{"ids":["`+ids[0]+`"]}`); !strings.Contains(b, "item desconhecido") {
-		t.Errorf("reutilização de id: %s", b)
+	if again := e.clean(t, ids[0]); !strings.Contains(again.Results[0].Error, "item desconhecido") {
+		t.Errorf("reutilização de id: %+v", again)
+	}
+}
+
+// Rodar com -race: consultar o escaneamento durante a limpeza não pode ler dados pela metade.
+func TestStatusDuringCleanIsConsistent(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	st := e.scan(t)
+	stop, finished := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				rec := httptest.NewRecorder()
+				e.srv.scanStatus(rec, nil)
+				var got scanState
+				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+	}()
+	var ids []string
+	for _, it := range st.Result.Items {
+		ids = append(ids, it.ID)
+	}
+	e.clean(t, ids...)
+	close(stop)
+	<-finished
+}
+
+func TestCloseFinishesCurrentItemAndStopsBeforeTheNext(t *testing.T) {
+	e := newEnv(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	var interrupted error
+	e.srv.cfg.Run = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "builder" {
+			close(started)
+			<-release
+			interrupted = ctx.Err()
+			return nil, nil
+		}
+		return []byte(`{"Type":"Build Cache","Reclaimable":"9GB"}`), nil
+	}
+	e.login(t)
+	st := e.scan(t)
+	if len(st.Result.Items) != 3 || st.Result.Items[0].Kind != "docker" {
+		t.Fatalf("scan: %+v", st.Result)
+	}
+	body, _ := json.Marshal(map[string][]string{"ids": {st.Result.Items[0].ID, st.Result.Items[1].ID}})
+	e.post(t, "/api/clean", string(body))
+	<-started
+	closed := make(chan struct{})
+	go func() { e.srv.Close(); close(closed) }()
+	<-e.srv.ctx.Done()
+	select {
+	case <-closed:
+		t.Fatal("Close não esperou o item atual")
+	default:
+	}
+	close(release)
+	<-closed
+	if interrupted != nil {
+		t.Errorf("o item atual foi interrompido: %v", interrupted)
+	}
+	if !e.srv.cleaning.Stopped || len(e.srv.cleaning.Results) != 1 {
+		t.Errorf("só o primeiro item devia ter sido apagado: %+v", e.srv.cleaning)
+	}
+	if _, err := os.Stat(st.Result.Items[1].Path); err != nil {
+		t.Error("o segundo item foi apagado depois do pedido de saída")
+	}
+	if r, _ := e.post(t, "/api/scan", `{}`); r.StatusCode != 409 {
+		t.Errorf("depois de fechar, nada novo pode começar: %d", r.StatusCode)
 	}
 }
 
@@ -227,8 +348,6 @@ func TestSystemDisks(t *testing.T) {
 		t.Errorf("disks: %s", b)
 	}
 }
-
-var _ = context.Background
 
 func TestStaticAssetsServedWithTypes(t *testing.T) {
 	e := newEnv(t)

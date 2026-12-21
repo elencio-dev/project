@@ -15,6 +15,7 @@ import (
 	"github.com/elencio-dev/project/internal/model"
 	"github.com/elencio-dev/project/internal/projects"
 	"github.com/elencio-dev/project/internal/sizer"
+	"github.com/elencio-dev/project/internal/trash"
 )
 
 // minBytes descarta itens pequenos demais para valer o ruído (256 KiB).
@@ -86,13 +87,21 @@ func (s *Scanner) Scan(ctx context.Context, days int, progress Progress) (Result
 	if err != nil {
 		return res, err
 	}
+	cands = append(cands, s.cacheLeftovers(cands)...)
 	progress("Medindo projetos parados…", len(res.Items))
 	jobs = nil
 	for _, c := range cands {
 		c := c
 		jobs = append(jobs, func() {
 			b, err := sizer.Size(ctx, c.Path)
-			if err != nil || b < minBytes {
+			if err != nil {
+				return
+			}
+			if c.Leftover {
+				add(leftoverItem(c, b))
+				return
+			}
+			if b < minBytes {
 				return
 			}
 			add(projectItem(c, b, now()))
@@ -120,6 +129,36 @@ func (s *Scanner) Scan(ctx context.Context, days int, progress Progress) (Result
 		res.Total += it.Bytes
 	}
 	return res, nil
+}
+
+// cacheLeftovers acha sobras de limpezas interrompidas ao lado dos caches conhecidos,
+// em pastas que a busca de projetos não percorre.
+func (s *Scanner) cacheLeftovers(found []projects.Candidate) []projects.Candidate {
+	seen := map[string]bool{}
+	for _, c := range found {
+		seen[c.Path] = true
+	}
+	var out []projects.Candidate
+	for _, r := range catalog.Rules() {
+		dir := filepath.Dir(r.Abs(s.Home))
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			p := filepath.Join(dir, e.Name())
+			if e.IsDir() && trash.Is(e.Name()) && !seen[p] {
+				seen[p] = true
+				out = append(out, projects.Candidate{Path: p, Project: dir, Name: e.Name(), Leftover: true})
+			}
+		}
+	}
+	return out
+}
+
+func leftoverItem(c projects.Candidate, bytes int64) model.Item {
+	return model.Item{ID: catalog.ID(model.KindLeftover, c.Path), Kind: model.KindLeftover,
+		Name: "Sobra de limpeza interrompida", Path: c.Path, Group: filepath.Base(c.Project),
+		Detail: "O Faxina começou a apagar esta pasta e não terminou.",
+		Hint:   "não é preciso; o conteúdo original já tinha sido confirmado para remoção.",
+		Bytes:  bytes, Risk: model.RiskSafe}
 }
 
 func projectItem(c projects.Candidate, bytes int64, now time.Time) model.Item {

@@ -12,3 +12,11 @@ func TestDisksReportsRoot(t *testing.T) {
 		t.Errorf("valores incoerentes: %+v", d)
 	}
 }
+
+func TestFreeBytesCountsEachFilesystemOnce(t *testing.T) {
+	dir := t.TempDir()
+	one, two := FreeBytes(dir), FreeBytes(dir, dir, "/nao/existe")
+	if one == 0 || two > one+one/2 {
+		t.Errorf("one=%d two=%d", one, two)
+	}
+}

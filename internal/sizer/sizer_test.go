@@ -46,6 +46,17 @@ func TestSizeCountsHardlinkOnce(t *testing.T) {
 	}
 }
 
+func TestSizeIgnoresFilesStillLinkedElsewhere(t *testing.T) {
+	store, dir := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(store, "big.bin"), 1<<20)
+	if err := os.Link(filepath.Join(store, "big.bin"), filepath.Join(dir, "big.bin")); err != nil {
+		t.Skipf("hardlinks indisponíveis: %v", err)
+	}
+	if got, _ := Size(context.Background(), dir); got > 64<<10 {
+		t.Errorf("apagar um hardlink não libera o arquivo: %d", got)
+	}
+}
+
 func TestSizeDoesNotFollowSymlinks(t *testing.T) {
 	outside := t.TempDir()
 	write(t, filepath.Join(outside, "huge.bin"), 4<<20)

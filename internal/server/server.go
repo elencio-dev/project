@@ -4,7 +4,8 @@
 // página aberta no navegador (ou um site malicioso) não pode acioná-lo. Por isso:
 //   - escuta só em loopback e confere o cabeçalho Host (contra DNS rebinding);
 //   - exige um token aleatório impresso no terminal, trocado por um cookie
-//     HttpOnly + SameSite=Strict;
+//     HttpOnly + SameSite=Strict; o link passado ao navegador leva outro, de uso
+//     único e curta duração, porque argumentos de processo são visíveis a todos;
 //   - exige um token CSRF em todo POST e bloqueia origens cruzadas;
 //   - o cliente só envia IDs; os caminhos vêm do registro do último escaneamento.
 package server
@@ -16,6 +17,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"io/fs"
 	"net/http"
@@ -40,6 +42,7 @@ type Config struct {
 	Run   dockerinfo.Runner
 	Now   func() time.Time
 	Disks func() []sysinfo.Disk
+	Free  func() uint64 // espaço livre onde a limpeza acontece
 }
 
 type scanState struct {
@@ -52,6 +55,27 @@ type scanState struct {
 	Started  time.Time       `json:"started"`
 	Finished time.Time       `json:"finished"`
 }
+
+type cleanResult struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Bytes   int64  `json:"bytes"` // estimativa do escaneamento
+	Error   string `json:"error,omitempty"`
+	Partial bool   `json:"partial,omitempty"` // algo foi apagado, mas não tudo
+}
+
+type cleanState struct {
+	State     string        `json:"state"` // idle | running | done
+	Current   string        `json:"current,omitempty"`
+	Total     int           `json:"total"`
+	Results   []cleanResult `json:"results"`
+	Estimated int64         `json:"estimated"` // soma das estimativas do que foi apagado
+	Freed     int64         `json:"freed"`     // quanto o espaço livre aumentou de verdade
+	Stopped   bool          `json:"stopped,omitempty"`
+}
+
+// ticketTTL é a validade do link entregue ao navegador na abertura automática.
+const ticketTTL = 2 * time.Minute
 
 // Server é o handler HTTP.
 type Server struct {
@@ -67,7 +91,10 @@ type Server struct {
 	hosts    map[string]bool
 	scan     scanState
 	registry map[string]model.Item
-	busy     bool // limpando
+	cleaning cleanState
+	ticket   string // token de uso único; vazio depois de usado
+	expires  time.Time
+	jobs     sync.WaitGroup // escaneamento ou limpeza em andamento
 }
 
 func randHex(n int) string {
@@ -90,17 +117,57 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.Free == nil {
+		cfg.Free = func() uint64 { return sysinfo.FreeBytes(append([]string{"/", cfg.Home}, cfg.Roots...)...) }
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{cfg: cfg, token: randHex(24), session: randHex(24), csrf: randHex(24), index: t,
 		ctx: ctx, cancel: cancel, hosts: map[string]bool{}, registry: map[string]model.Item{},
-		scan: scanState{State: "idle", Days: 30}}, nil
+		scan: scanState{State: "idle", Days: 30}, cleaning: cleanState{State: "idle"}}, nil
 }
 
-// Token é o segredo da URL de acesso.
+// Token é o segredo da URL de acesso, para mostrar só no terminal.
 func (s *Server) Token() string { return s.token }
 
-// Close cancela varreduras em andamento.
-func (s *Server) Close() { s.cancel() }
+// Ticket cria um token que vale uma única vez e por pouco tempo.
+func (s *Server) Ticket() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ticket, s.expires = randHex(24), s.cfg.Now().Add(ticketTTL)
+	return s.ticket
+}
+
+// validToken aceita o token do terminal ou o ticket, que é consumido.
+func (s *Server) validToken(t string) bool {
+	if eq(t, s.token) {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ticket == "" || !eq(t, s.ticket) {
+		return false
+	}
+	s.ticket = ""
+	return s.cfg.Now().Before(s.expires)
+}
+
+// Close cancela o escaneamento e espera a limpeza terminar o item atual. Os itens
+// seguintes não são apagados.
+func (s *Server) Close() {
+	s.mu.Lock() // impede que uma operação comece entre o cancelamento e a espera
+	s.cancel()
+	s.mu.Unlock()
+	s.jobs.Wait()
+}
+
+// begin reserva a única vaga de operação. Deve ser chamado com s.mu travado.
+func (s *Server) begin() bool {
+	if s.ctx.Err() != nil || s.scan.State == "running" || s.cleaning.State == "running" {
+		return false
+	}
+	s.jobs.Add(1)
+	return true
+}
 
 // AllowHost registra um valor aceito no cabeçalho Host (ex.: 127.0.0.1:5000).
 func (s *Server) AllowHost(h string) {
@@ -119,7 +186,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/system", s.authed(s.system))
 	mux.HandleFunc("GET /api/scan", s.authed(s.scanStatus))
 	mux.HandleFunc("POST /api/scan", s.authed(s.csrfOnly(s.scanStart)))
-	mux.HandleFunc("POST /api/clean", s.authed(s.csrfOnly(s.clean)))
+	mux.HandleFunc("GET /api/clean", s.authed(s.cleanStatus))
+	mux.HandleFunc("POST /api/clean", s.authed(s.csrfOnly(s.cleanStart)))
 
 	cop := http.NewCrossOriginProtection()
 	return s.hostCheck(s.secure(cop.Handler(http.MaxBytesHandler(mux, 1<<20))))
@@ -185,8 +253,8 @@ func (s *Server) csrfOnly(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	if t := r.URL.Query().Get("t"); t != "" {
-		if !eq(t, s.token) {
-			http.Error(w, "token inválido", http.StatusUnauthorized)
+		if !s.validToken(t) {
+			http.Error(w, "Link inválido ou já usado. Abra o link que o Faxina imprimiu no terminal.", http.StatusUnauthorized)
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: "faxina", Value: s.session, Path: "/", HttpOnly: true,
@@ -235,7 +303,7 @@ func (s *Server) scanStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	if s.scan.State == "running" || s.busy {
+	if !s.begin() {
 		s.mu.Unlock()
 		http.Error(w, "já existe uma operação em andamento", http.StatusConflict)
 		return
@@ -249,6 +317,7 @@ func (s *Server) scanStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) runScan(days int) {
+	defer s.jobs.Done()
 	sc := &scanner.Scanner{Home: s.cfg.Home, Roots: s.cfg.Roots, Run: s.cfg.Run, Now: s.cfg.Now}
 	res, err := sc.Scan(s.ctx, days, func(stage string, found int) {
 		s.mu.Lock()
@@ -272,14 +341,16 @@ func (s *Server) runScan(days int) {
 	s.scan.Result = &res
 }
 
-type cleanResult struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Freed int64  `json:"freed"`
-	Error string `json:"error,omitempty"`
+func (s *Server) cleanStatus(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	st := s.cleaning // Results só cresce por append: a cópia continua consistente
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, st)
 }
 
-func (s *Server) clean(w http.ResponseWriter, r *http.Request) {
+// cleanStart valida o pedido e limpa em segundo plano: apagar muitos GB passa do
+// tempo que os navegadores esperam por uma resposta.
+func (s *Server) cleanStart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		IDs []string `json:"ids"`
 	}
@@ -287,59 +358,83 @@ func (s *Server) clean(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "informe de 1 a 500 ids", http.StatusBadRequest)
 		return
 	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, id := range req.IDs {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
 	s.mu.Lock()
-	if s.scan.State == "running" || s.busy {
+	if !s.begin() {
 		s.mu.Unlock()
 		http.Error(w, "já existe uma operação em andamento", http.StatusConflict)
 		return
 	}
-	s.busy = true
+	s.cleaning = cleanState{State: "running", Total: len(ids)}
 	days := s.scan.Days
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.busy = false; s.mu.Unlock() }()
 
-	cl := &cleaner.Cleaner{Home: s.cfg.Home, Roots: s.cfg.Roots, Run: s.cfg.Run, Now: s.cfg.Now}
-	var results []cleanResult
-	var freed int64
-	seen := map[string]bool{}
-	for _, id := range req.IDs {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		s.mu.Lock()
-		it, ok := s.registry[id]
-		s.mu.Unlock()
-		if !ok {
-			results = append(results, cleanResult{ID: id, Error: "item desconhecido: faça um novo escaneamento"})
-			continue
-		}
-		if err := cl.Remove(s.ctx, it, days); err != nil {
-			results = append(results, cleanResult{ID: id, Name: it.Name, Error: err.Error()})
-			continue
-		}
-		freed += it.Bytes
-		results = append(results, cleanResult{ID: id, Name: it.Name, Freed: it.Bytes})
-		s.forget(id)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": results, "freed": freed, "disks": s.cfg.Disks()})
+	go s.runClean(ids, days)
+	writeJSON(w, http.StatusAccepted, map[string]string{"state": "running"})
 }
 
-// forget remove o item do registro e do resultado exibido.
-func (s *Server) forget(id string) {
+func (s *Server) runClean(ids []string, days int) {
+	defer s.jobs.Done()
+	cl := &cleaner.Cleaner{Home: s.cfg.Home, Roots: s.cfg.Roots, Run: s.cfg.Run, Now: s.cfg.Now}
+	before := s.cfg.Free()
+	stopped := false
+	for _, id := range ids {
+		if s.ctx.Err() != nil {
+			stopped = true
+			break
+		}
+		s.mu.Lock()
+		it, ok := s.registry[id]
+		s.cleaning.Current = it.Name
+		s.mu.Unlock()
+
+		res := cleanResult{ID: id, Name: it.Name, Bytes: it.Bytes}
+		if !ok {
+			res.Error = "item desconhecido: faça um novo escaneamento"
+		} else if err := cl.Remove(context.WithoutCancel(s.ctx), it, days); err != nil {
+			var partial *model.PartialError
+			res.Error, res.Partial = err.Error(), errors.As(err, &partial)
+		}
+		s.mu.Lock()
+		s.cleaning.Results = append(s.cleaning.Results, res)
+		if res.Error == "" {
+			s.cleaning.Estimated += it.Bytes
+		}
+		if res.Error == "" || res.Partial { // o que foi mexido só volta à lista com novo escaneamento
+			s.forget(id)
+		}
+		s.mu.Unlock()
+	}
+	var freed int64
+	if after := s.cfg.Free(); after > before {
+		freed = int64(after - before)
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.cleaning.State, s.cleaning.Current = "done", ""
+	s.cleaning.Freed, s.cleaning.Stopped = freed, stopped
+	s.mu.Unlock()
+}
+
+// forget tira o item do registro e do resultado exibido. Deve ser chamado com s.mu
+// travado. Cria um Result novo: o anterior pode estar sendo enviado a um navegador.
+func (s *Server) forget(id string) {
 	delete(s.registry, id)
 	if s.scan.Result == nil {
 		return
 	}
-	keep := s.scan.Result.Items[:0:0]
-	var total int64
+	next := scanner.Result{Items: []model.Item{}, Notes: s.scan.Result.Notes}
 	for _, it := range s.scan.Result.Items {
 		if it.ID != id {
-			keep = append(keep, it)
-			total += it.Bytes
+			next.Items = append(next.Items, it)
+			next.Total += it.Bytes
 		}
 	}
-	s.scan.Result.Items, s.scan.Result.Total = keep, total
+	s.scan.Result = &next
 }

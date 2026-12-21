@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/elencio-dev/project/internal/trash"
 )
 
 func mk(t *testing.T, p string, content string) {
@@ -118,5 +120,89 @@ func TestScanCancel(t *testing.T) {
 	cancel()
 	if _, err := Scan(ctx, []string{t.TempDir()}, 1, time.Now()); err == nil {
 		t.Error("devia respeitar o cancelamento")
+	}
+}
+
+func TestOnlyRealLockfilesCount(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"pyproject.toml", "requirements.txt"} {
+		mk(t, filepath.Join(root, "a", f), "")
+	}
+	mk(t, filepath.Join(root, "a", ".venv", "pyvenv.cfg"), "")
+	mk(t, filepath.Join(root, "b", "uv.lock"), "")
+	mk(t, filepath.Join(root, "b", ".venv", "pyvenv.cfg"), "")
+	a, _ := Classify(filepath.Join(root, "a", ".venv"))
+	b, _ := Classify(filepath.Join(root, "b", ".venv"))
+	if a.Lock || !b.Lock {
+		t.Errorf("lock a=%v (queria false) b=%v (queria true)", a.Lock, b.Lock)
+	}
+}
+
+func TestScanFindsProjectsUnderDevFolder(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"dev", "sys", "mnt", "proc"} {
+		mk(t, filepath.Join(root, d, "app", "package.json"), "{}")
+		mk(t, filepath.Join(root, d, "app", "node_modules", "i"), "1")
+	}
+	age(t, root, 90)
+	got, err := Scan(context.Background(), []string{root}, 30, time.Now())
+	if err != nil || len(got) != 4 {
+		t.Errorf("esperava 4 projetos, got %+v %v", got, err)
+	}
+}
+
+// monorepo cria repo/packages/a, tudo com 90 dias, e devolve o node_modules do pacote.
+func monorepo(t *testing.T) (repo, artifact string) {
+	repo = filepath.Join(t.TempDir(), "repo")
+	mk(t, filepath.Join(repo, ".git", "HEAD"), "ref")
+	mk(t, filepath.Join(repo, "pnpm-lock.yaml"), "")
+	pkg := filepath.Join(repo, "packages", "a")
+	mk(t, filepath.Join(pkg, "package.json"), "{}")
+	mk(t, filepath.Join(pkg, "src", "ui", "x.ts"), "1")
+	mk(t, filepath.Join(pkg, "node_modules", "i"), "1")
+	age(t, repo, 90)
+	return repo, filepath.Join(pkg, "node_modules")
+}
+
+func TestMonorepoPackageUsesRepositoryActivityAndLock(t *testing.T) {
+	repo, p := monorepo(t)
+	c, err := Classify(p)
+	if err != nil || c.AgeDays(time.Now()) < 89 || !c.Lock {
+		t.Fatalf("parado e com lock na raiz: %+v %v", c, err)
+	}
+	mk(t, filepath.Join(repo, ".git", "logs", "HEAD"), "commit de hoje")
+	if c, _ = Classify(p); c.AgeDays(time.Now()) != 0 {
+		t.Errorf("commit na raiz do repositório devia contar: %d dias", c.AgeDays(time.Now()))
+	}
+}
+
+func TestDeepEditCountsAsActivity(t *testing.T) {
+	_, p := monorepo(t)
+	mk(t, filepath.Join(filepath.Dir(p), "src", "ui", "x.ts"), "editado hoje")
+	if c, _ := Classify(p); c.AgeDays(time.Now()) != 0 {
+		t.Errorf("edição profunda devia contar: %d dias", c.AgeDays(time.Now()))
+	}
+}
+
+func TestWorktreeGitFile(t *testing.T) {
+	repo, p := monorepo(t)
+	real := filepath.Join(t.TempDir(), "gitdir")
+	mk(t, filepath.Join(real, "HEAD"), "hoje")
+	if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	mk(t, filepath.Join(repo, ".git"), "gitdir: "+real+"\n")
+	if c, _ := Classify(p); c.AgeDays(time.Now()) != 0 {
+		t.Error("a atividade do worktree devia contar")
+	}
+}
+
+func TestScanFindsLeftovers(t *testing.T) {
+	root := t.TempDir()
+	left := filepath.Join(root, "app", trash.NewName())
+	mk(t, filepath.Join(left, "x"), "1")
+	got, _ := Scan(context.Background(), []string{root}, 30, time.Now())
+	if len(got) != 1 || !got[0].Leftover || got[0].Path != left {
+		t.Errorf("sobra devia aparecer mesmo sendo recente: %+v", got)
 	}
 }

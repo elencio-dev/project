@@ -47,3 +47,20 @@ func stat(path, label string) (Disk, bool) {
 	used := total - uint64(s.Bfree)*uint64(s.Bsize)
 	return Disk{Label: label, Mount: path, Total: total, Used: used, Free: free}, true
 }
+
+// FreeBytes soma o espaço livre dos sistemas de arquivos que contêm paths, contando cada um uma vez.
+func FreeBytes(paths ...string) uint64 {
+	var total uint64
+	seen := map[uint64]bool{}
+	for _, p := range paths {
+		var st syscall.Stat_t
+		if syscall.Stat(p, &st) != nil || seen[uint64(st.Dev)] {
+			continue
+		}
+		seen[uint64(st.Dev)] = true
+		if d, ok := stat(p, ""); ok {
+			total += d.Free
+		}
+	}
+	return total
+}

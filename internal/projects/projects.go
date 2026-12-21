@@ -14,15 +14,18 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/elencio-dev/project/internal/trash"
 )
 
 // Candidate é um artefato regenerável encontrado.
 type Candidate struct {
-	Path    string // caminho absoluto do artefato
-	Project string // diretório do projeto dono
-	Name    string // node_modules | target | .venv | venv
-	Lock    bool   // existe lockfile/requirements: a recriação é reproduzível
-	Last    time.Time
+	Path     string // caminho absoluto do artefato
+	Project  string // diretório do projeto dono
+	Name     string // node_modules | target | .venv | venv
+	Lock     bool   // existe lockfile: a recriação traz as mesmas versões
+	Last     time.Time
+	Leftover bool // sobra de uma limpeza interrompida; não depende de inatividade
 }
 
 // AgeDays devolve os dias sem atividade em relação a now.
@@ -33,17 +36,13 @@ func (c Candidate) AgeDays(now time.Time) int {
 	return int(now.Sub(c.Last).Hours() / 24)
 }
 
-var activityMarkers = []string{
-	"package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb",
-	"Cargo.toml", "Cargo.lock", "pom.xml", "pyproject.toml", "requirements.txt",
-	".git/index", ".git/HEAD", ".git/logs/HEAD",
-}
-
+// lockFiles só tem arquivos que fixam versões exatas. pyproject.toml,
+// requirements.txt e pom.xml ficam de fora: aceitam intervalos de versões.
 var lockFiles = map[string][]string{
-	"node_modules": {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb"},
-	"target":       {"Cargo.lock", "pom.xml"},
-	".venv":        {"requirements.txt", "pyproject.toml", "uv.lock", "poetry.lock"},
-	"venv":         {"requirements.txt", "pyproject.toml", "uv.lock", "poetry.lock"},
+	"node_modules": {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"},
+	"target":       {"Cargo.lock"},
+	".venv":        {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock"},
+	"venv":         {"uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock"},
 }
 
 // ErrNotArtifact indica que o caminho não é um artefato reconhecido.
@@ -71,46 +70,111 @@ func Classify(path string) (Candidate, error) {
 	if !ok {
 		return Candidate{}, ErrNotArtifact
 	}
-	c := Candidate{Path: path, Project: parent, Name: name, Last: lastActivity(parent, name)}
-	for _, l := range lockFiles[name] {
-		if exists(filepath.Join(parent, l)) {
-			c.Lock = true
-			break
-		}
-	}
-	return c, nil
+	repo := repoRoot(parent)
+	return Candidate{Path: path, Project: parent, Name: name,
+		Lock: hasLock(parent, repo, name), Last: lastActivity(parent, repo)}, nil
 }
 
-// lastActivity é a modificação mais recente entre marcadores do projeto, git
-// e os filhos diretos da pasta (exceto o próprio artefato).
-func lastActivity(project, artifact string) time.Time {
+// repoRoot devolve a pasta mais próxima, a partir de dir, que contém .git, ou "".
+// Um .git no próprio HOME (dotfiles) é ignorado: senão todo projeto pareceria ativo.
+func repoRoot(dir string) string {
+	home, _ := os.UserHomeDir()
+	for d := dir; ; d = filepath.Dir(d) {
+		if exists(filepath.Join(d, ".git")) && d != filepath.Clean(home) {
+			return d
+		}
+		if d == filepath.Dir(d) {
+			return ""
+		}
+	}
+}
+
+// hasLock procura o lockfile no projeto e, em monorepos, nas pastas acima até a raiz do repositório.
+func hasLock(project, repo, artifact string) bool {
+	for d := project; ; d = filepath.Dir(d) {
+		for _, l := range lockFiles[artifact] {
+			if exists(filepath.Join(d, l)) {
+				return true
+			}
+		}
+		if repo == "" || d == repo || d == filepath.Dir(d) {
+			return false
+		}
+	}
+}
+
+// maxActivityEntries limita quantos arquivos do projeto são consultados.
+const maxActivityEntries = 20000
+
+// lastActivity é a modificação mais recente entre os arquivos do projeto (sem
+// contar artefatos e pastas ocultas) e o git do repositório a que ele pertence.
+func lastActivity(project, repo string) time.Time {
 	var newest time.Time
-	bump := func(p string) {
-		if fi, err := os.Lstat(p); err == nil && fi.ModTime().After(newest) {
+	bump := func(fi fs.FileInfo, err error) {
+		if err == nil && fi.ModTime().After(newest) {
 			newest = fi.ModTime()
 		}
 	}
-	for _, m := range activityMarkers {
-		bump(filepath.Join(project, filepath.FromSlash(m)))
+	// Primeiro os filhos diretos: contam sempre, mesmo que o projeto passe do limite abaixo.
+	entries, _ := os.ReadDir(project)
+	for _, e := range entries {
+		if !ignoredForActivity(e.Name()) {
+			bump(e.Info())
+		}
 	}
-	if entries, err := os.ReadDir(project); err == nil {
-		for _, e := range entries {
-			if e.Name() == artifact {
-				continue
-			}
-			bump(filepath.Join(project, e.Name()))
+	seen := 0
+	_ = filepath.WalkDir(project, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == project {
+			return nil
+		}
+		if seen++; seen > maxActivityEntries {
+			return filepath.SkipAll
+		}
+		if d.IsDir() && (ignoredForActivity(d.Name()) || strings.HasPrefix(d.Name(), ".")) {
+			return filepath.SkipDir
+		}
+		bump(d.Info())
+		return nil
+	})
+	if repo != "" {
+		git := gitDir(repo)
+		for _, f := range []string{"index", "HEAD", "logs/HEAD"} {
+			bump(os.Lstat(filepath.Join(git, filepath.FromSlash(f))))
 		}
 	}
 	return newest
 }
 
-// skipDirs nunca são percorridos (grandes, de sistema ou de ferramentas).
+func ignoredForActivity(name string) bool {
+	return isArtifactName(name) || trash.Is(name) || name == ".git"
+}
+
+// gitDir resolve o .git de repo, que é um arquivo "gitdir: ..." em worktrees e submódulos.
+func gitDir(repo string) string {
+	p := filepath.Join(repo, ".git")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return p // diretório normal
+	}
+	dir, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+	if !ok {
+		return p
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(repo, dir)
+	}
+	return dir
+}
+
+// skipDirs são pastas de ferramentas que nunca são percorridas, em qualquer nível.
 var skipDirs = map[string]bool{
-	"proc": true, "sys": true, "dev": true, "mnt": true, "snap": true,
 	".git": true, ".cache": true, ".npm": true, ".nvm": true, ".cargo": true, ".rustup": true,
 	".vscode-server": true, ".claude": true, ".local": true, ".gradle": true, ".m2": true,
 	".docker": true, ".bun": true, ".pico-sdk": true, "Trash": true,
 }
+
+// systemDirs só são ignoradas neste caminho exato: ~/dev é uma pasta comum de projetos.
+var systemDirs = map[string]bool{"/proc": true, "/sys": true, "/dev": true, "/run": true, "/mnt": true, "/snap": true}
 
 const maxDepth = 8
 
@@ -118,6 +182,8 @@ const maxDepth = 8
 func Scan(ctx context.Context, roots []string, minDays int, now time.Time) ([]Candidate, error) {
 	var out []Candidate
 	seen := map[string]bool{}
+	home, _ := os.UserHomeDir()
+	snapData := filepath.Join(home, "snap") // dados de aplicativos, não projetos
 	for _, root := range roots {
 		root = filepath.Clean(root)
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -131,7 +197,14 @@ func Scan(ctx context.Context, roots []string, minDays int, now time.Time) ([]Ca
 				return nil
 			}
 			name := d.Name()
-			if depth(root, p) > maxDepth || (skipDirs[name] && !isArtifactName(name)) {
+			if depth(root, p) > maxDepth || skipDirs[name] || systemDirs[p] || p == snapData {
+				return filepath.SkipDir
+			}
+			if trash.Is(name) {
+				if !seen[p] {
+					seen[p] = true
+					out = append(out, Candidate{Path: p, Project: filepath.Dir(p), Name: name, Leftover: true})
+				}
 				return filepath.SkipDir
 			}
 			if isArtifactName(name) {
@@ -143,7 +216,7 @@ func Scan(ctx context.Context, roots []string, minDays int, now time.Time) ([]Ca
 				}
 				return filepath.SkipDir // nunca entra dentro de node_modules/target/venv
 			}
-			if strings.HasPrefix(name, ".") && name != ".venv" {
+			if strings.HasPrefix(name, ".") {
 				return filepath.SkipDir
 			}
 			return nil

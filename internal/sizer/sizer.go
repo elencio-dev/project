@@ -1,7 +1,9 @@
-// Package sizer mede o espaço REAL em disco de uma árvore de arquivos.
+// Package sizer mede o espaço em disco que volta ao apagar uma árvore de arquivos.
 //
-// Conta blocos alocados (não o tamanho lógico) e conta cada arquivo com
-// hardlinks uma só vez, como o `du`. Não segue links simbólicos.
+// Conta blocos alocados (não o tamanho lógico). Um arquivo com hardlinks só é
+// contado, e uma única vez, quando todos os seus links estão dentro da árvore:
+// se outro lugar ainda aponta para ele (store do pnpm, por exemplo), apagar aqui
+// não libera nada. Não segue links simbólicos.
 package sizer
 
 import (
@@ -13,11 +15,11 @@ import (
 
 type inode struct{ dev, ino uint64 }
 
-// Size devolve os bytes alocados sob root. Entradas ilegíveis são ignoradas
-// (o valor pode então ser um pouco menor que o real), mas o contexto cancela a medição.
+// Size devolve os bytes que seriam liberados ao apagar root. Entradas ilegíveis são
+// ignoradas (o valor pode então ser um pouco menor que o real); o contexto cancela a medição.
 func Size(ctx context.Context, root string) (int64, error) {
 	var total int64
-	seen := map[inode]struct{}{}
+	links := map[inode]uint64{} // quantos links de cada arquivo já apareceram
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if cerr := ctx.Err(); cerr != nil {
 			return cerr
@@ -36,10 +38,10 @@ func Size(ctx context.Context, root string) (int64, error) {
 		}
 		if !info.IsDir() && st.Nlink > 1 {
 			k := inode{uint64(st.Dev), uint64(st.Ino)}
-			if _, dup := seen[k]; dup {
+			links[k]++
+			if links[k] != uint64(st.Nlink) {
 				return nil
 			}
-			seen[k] = struct{}{}
 		}
 		total += st.Blocks * 512
 		return nil

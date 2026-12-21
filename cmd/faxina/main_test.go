@@ -1,16 +1,46 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
 
 func TestRoots(t *testing.T) {
-	if got := roots("", "/home/u"); !reflect.DeepEqual(got, []string{"/home/u"}) {
-		t.Errorf("padrão: %v", got)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := roots(" /a/b/ , ,/c", "/home/u"); !reflect.DeepEqual(got, []string{"/a/b", "/c"}) {
-		t.Errorf("lista: %v", got)
+	a, b := filepath.Join(home, "a"), filepath.Join(home, "b")
+	for _, d := range []string{a, b} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(home, "atalho")
+	if err := os.Symlink(b, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "arquivo"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(home)
+	for in, want := range map[string][]string{
+		"":                   {home},
+		" " + a + "/ , ,~/b": {a, b},
+		"a":                  {a}, // relativo
+		link:                 {b}, // link simbólico
+		"~":                  {home},
+	} {
+		if got, err := roots(in, home); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %v %v, queria %v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"~/nao-existe", a + ",/nao/existe", "arquivo", ","} {
+		if got, err := roots(in, home); err == nil {
+			t.Errorf("%q devia falhar, got %v", in, got)
+		}
 	}
 }
 

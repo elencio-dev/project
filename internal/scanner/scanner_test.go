@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/elencio-dev/project/internal/model"
+	"github.com/elencio-dev/project/internal/trash"
 )
 
 func fill(t *testing.T, p string, n int) {
@@ -79,5 +80,21 @@ func TestScanCancelled(t *testing.T) {
 	cancel()
 	if _, err := (&Scanner{Home: home, Roots: []string{home}}).Scan(ctx, 30, nil); err == nil {
 		t.Error("devia retornar erro de contexto")
+	}
+}
+
+func TestScanListsLeftoversOnce(t *testing.T) {
+	home := t.TempDir()
+	fill(t, filepath.Join(home, ".npm", trash.NewName(), "a"), 10)       // ao lado de um cache
+	fill(t, filepath.Join(home, "go", "pkg", trash.NewName(), "a"), 10)  // achada pelas duas buscas
+	fill(t, filepath.Join(home, "work", "app", trash.NewName(), "a"), 1) // num projeto
+	res, err := (&Scanner{Home: home, Roots: []string{home}}).Scan(context.Background(), 30, nil)
+	if err != nil || len(res.Items) != 3 {
+		t.Fatalf("esperava 3 sobras, got %+v %v", res.Items, err)
+	}
+	for _, it := range res.Items {
+		if it.Kind != model.KindLeftover {
+			t.Errorf("tipo inesperado: %+v", it)
+		}
 	}
 }

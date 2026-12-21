@@ -2,12 +2,14 @@ package cleaner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/elencio-dev/project/internal/model"
+	"github.com/elencio-dev/project/internal/trash"
 )
 
 func mk(t *testing.T, p, content string) {
@@ -149,5 +151,60 @@ func TestDockerKindUsesFixedActions(t *testing.T) {
 	}
 	if err := c.Remove(context.Background(), model.Item{Kind: "outro"}, 0); err == nil {
 		t.Error("tipo desconhecido devia falhar")
+	}
+}
+
+func TestRemoveLeftoverOnlyWithGeneratedName(t *testing.T) {
+	c, home := setup(t)
+	good := filepath.Join(home, "work", trash.NewName())
+	besideCache := filepath.Join(home, ".npm", trash.NewName())
+	mk(t, filepath.Join(good, "x"), "1")
+	mk(t, filepath.Join(besideCache, "x"), "1")
+	for _, p := range []string{good, besideCache} {
+		if err := c.Remove(context.Background(), model.Item{Kind: model.KindLeftover, Path: p}, 0); err != nil {
+			t.Error(err)
+		}
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s devia ter sido removido", p)
+		}
+	}
+	fake := filepath.Join(home, "work", ".faxina-lixo-minhas-fotos")
+	outside := filepath.Join(t.TempDir(), trash.NewName())
+	link := filepath.Join(home, "work", trash.NewName())
+	mk(t, filepath.Join(fake, "foto.jpg"), "1")
+	mk(t, filepath.Join(outside, "x"), "1")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skip(err)
+	}
+	for _, p := range []string{fake, outside, link} {
+		if err := c.Remove(context.Background(), model.Item{Kind: model.KindLeftover, Path: p}, 0); err == nil {
+			t.Errorf("%s devia ser recusado", p)
+		}
+	}
+	for _, p := range []string{filepath.Join(fake, "foto.jpg"), filepath.Join(outside, "x")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s foi apagado!", p)
+		}
+	}
+}
+
+func TestFailureBeforeStartingTouchesNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignora permissões")
+	}
+	c, home := setup(t)
+	p := staleProject(t, home, 90)
+	parent := filepath.Dir(p)
+	if err := os.Chmod(parent, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+	err := c.Remove(context.Background(), model.Item{Kind: model.KindProject, Path: p}, 30)
+	var partial *model.PartialError
+	if err == nil || errors.As(err, &partial) {
+		t.Errorf("esperava erro sem remoção parcial, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(p, "x", "i.js")); err != nil {
+		t.Error("o conteúdo não podia ter sido tocado")
 	}
 }
