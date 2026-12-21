@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{.CSRF}}">
+<meta name="color-scheme" content="dark light">
+<title>Faxina — libere espaço do seu ambiente de desenvolvimento</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/plex-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<a class="skip" href="#principal">Ir para o conteúdo</a>
+<header class="top">
+  <div class="wrap bar">
+    <div class="brand"><img src="/static/favicon.svg" alt="" width="28" height="28"><span>Faxina</span></div>
+    <div class="controls">
+      <label class="select"><span>Projetos parados há</span>
+        <select id="days">
+          <option value="14">14 dias</option>
+          <option value="30" selected>30 dias</option>
+          <option value="90">90 dias</option>
+          <option value="180">180 dias</option>
+        </select>
+      </label>
+      <button class="btn primary" id="scan" type="button"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#scan-search"></use></svg><span>Escanear</span></button>
+    </div>
+  </div>
+</header>
+
+<main id="principal" class="wrap">
+  <section aria-labelledby="h-discos">
+    <h1 id="h-discos" class="sr">Espaço em disco</h1>
+    <div id="disks" class="disks" aria-live="polite"></div>
+  </section>
+
+  <p id="status" class="status" role="status" aria-live="polite"></p>
+
+  <section id="empty" class="hero">
+    <svg class="i xl" aria-hidden="true"><use href="/static/icons.svg#hard-drive"></use></svg>
+    <h2>Descubra o que está ocupando seu disco</h2>
+    <p class="muted">O Faxina procura caches de ferramentas, <code>node_modules</code> e <code>target</code> de projetos parados e o lixo do Docker. Nada é apagado até você marcar os itens e confirmar.</p>
+    <button class="btn primary big" id="scan2" type="button"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#scan-search"></use></svg><span>Escanear agora</span></button>
+  </section>
+
+  <section id="results" hidden>
+    <div class="kpis">
+      <div class="kpi"><span class="label">Liberável encontrado</span><strong id="k-total">0 B</strong></div>
+      <div class="kpi"><span class="label">Selecionado</span><strong id="k-sel" class="ok">0 B</strong><small id="k-count">0 itens</small></div>
+    </div>
+
+    <div class="toolbar">
+      <div class="tabs" role="tablist" aria-label="Filtrar por tipo" id="tabs"></div>
+      <div class="quick">
+        <button class="btn ghost sm" id="pick-safe" type="button"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#shield-check"></use></svg>Selecionar seguros</button>
+        <button class="btn ghost sm" id="pick-none" type="button">Limpar seleção</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th class="chk"><input type="checkbox" id="all" aria-label="Selecionar todos os itens visíveis"></th>
+          <th>Item</th><th>Risco</th><th class="r">Tamanho</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div id="notes" class="notes"></div>
+  </section>
+
+  <section id="done" hidden aria-labelledby="h-done"></section>
+</main>
+
+<div id="bar" class="actionbar" hidden>
+  <div class="wrap row">
+    <span><strong id="bar-size">0 B</strong> <span class="muted" id="bar-count"></span></span>
+    <button class="btn danger" id="clean" type="button"><svg class="i" aria-hidden="true"><use href="/static/icons.svg#trash-2"></use></svg>Liberar espaço…</button>
+  </div>
+</div>
+
+<dialog id="dlg" aria-labelledby="dlg-title">
+  <form method="dialog" class="dlg">
+    <h2 id="dlg-title"><svg class="i warn" aria-hidden="true"><use href="/static/icons.svg#triangle-alert"></use></svg><span>Apagar <span id="dlg-n"></span>?</span></h2>
+    <p class="muted">Isto remove arquivos do disco e <strong>não vai para a lixeira</strong>. Tudo abaixo pode ser recriado pelas ferramentas, mas leva tempo e, às vezes, internet.</p>
+    <div id="dlg-caution" class="callout" hidden></div>
+    <ul id="dlg-list" class="dlg-list"></ul>
+    <label class="ack"><input type="checkbox" id="ack"> <span>Entendi que estes itens serão apagados definitivamente.</span></label>
+    <div class="dlg-actions">
+      <button class="btn ghost" value="cancel" autofocus>Cancelar</button>
+      <button class="btn danger" id="confirm" value="ok" disabled>Apagar agora</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

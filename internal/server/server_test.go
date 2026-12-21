@@ -1,0 +1,273 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/elencio-dev/project/internal/sysinfo"
+)
+
+type env struct {
+	ts   *httptest.Server
+	srv  *Server
+	home string
+	c    *http.Client
+}
+
+func fill(t *testing.T, p string, n int) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, make([]byte, n), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	home := t.TempDir()
+	fill(t, filepath.Join(home, ".npm", "_cacache", "a"), 2<<20)
+	fill(t, filepath.Join(home, ".cache", "pip", "b"), 1<<20)
+	fill(t, filepath.Join(home, "Documentos", "tese.docx"), 1<<20)
+	srv, err := New(Config{Home: home, Roots: []string{home}, Disks: func() []sysinfo.Disk { return []sysinfo.Disk{{Label: "t", Total: 100, Used: 40, Free: 60}} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	srv.AllowHost(strings.TrimPrefix(ts.URL, "http://"))
+	t.Cleanup(func() { ts.Close(); srv.Close() })
+	jar, _ := cookiejar.New(nil)
+	return &env{ts: ts, srv: srv, home: home, c: &http.Client{Jar: jar}}
+}
+
+func (e *env) login(t *testing.T) {
+	t.Helper()
+	r, err := e.c.Get(e.ts.URL + "/?t=" + e.srv.Token())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	if r.StatusCode != 200 {
+		t.Fatalf("login: %d", r.StatusCode)
+	}
+}
+
+func (e *env) do(t *testing.T, method, path, body string, hdr map[string]string) (*http.Response, string) {
+	t.Helper()
+	req, _ := http.NewRequest(method, e.ts.URL+path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	r, err := e.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	b, _ := io.ReadAll(r.Body)
+	return r, string(b)
+}
+
+func (e *env) post(t *testing.T, path, body string) (*http.Response, string) {
+	return e.do(t, "POST", path, body, map[string]string{"X-CSRF": e.srv.csrf})
+}
+
+func (e *env) scan(t *testing.T) scanState {
+	t.Helper()
+	if r, b := e.post(t, "/api/scan", `{"days":30}`); r.StatusCode != 202 {
+		t.Fatalf("scan: %d %s", r.StatusCode, b)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		_, b := e.do(t, "GET", "/api/scan", "", nil)
+		var st scanState
+		_ = json.Unmarshal([]byte(b), &st)
+		if st.State == "done" || st.State == "error" {
+			return st
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("scan não terminou")
+	return scanState{}
+}
+
+func TestRequiresTokenCookieAndHost(t *testing.T) {
+	e := newEnv(t)
+	for _, p := range []string{"/", "/api/system", "/api/scan"} {
+		if r, _ := e.do(t, "GET", p, "", nil); r.StatusCode != 401 {
+			t.Errorf("%s sem sessão: %d, esperava 401", p, r.StatusCode)
+		}
+	}
+	if r, _ := e.do(t, "GET", "/?t=errado", "", nil); r.StatusCode != 401 {
+		t.Errorf("token errado: %d", r.StatusCode)
+	}
+	e.login(t)
+	if r, b := e.do(t, "GET", "/", "", nil); r.StatusCode != 200 || !strings.Contains(b, e.srv.csrf) {
+		t.Errorf("home com sessão: %d", r.StatusCode)
+	}
+	// Host estranho (DNS rebinding)
+	req, _ := http.NewRequest("GET", e.ts.URL+"/api/system", nil)
+	req.Host = "evil.example.com"
+	r, err := e.c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if r.StatusCode != 403 {
+		t.Errorf("host inválido: %d, esperava 403", r.StatusCode)
+	}
+}
+
+func TestPostNeedsCSRFAndSameOrigin(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	if r, _ := e.do(t, "POST", "/api/scan", `{}`, nil); r.StatusCode != 403 {
+		t.Errorf("sem CSRF: %d", r.StatusCode)
+	}
+	if r, _ := e.do(t, "POST", "/api/scan", `{}`, map[string]string{"X-CSRF": "errado"}); r.StatusCode != 403 {
+		t.Errorf("CSRF errado: %d", r.StatusCode)
+	}
+	if r, _ := e.do(t, "POST", "/api/scan", `{}`, map[string]string{"X-CSRF": e.srv.csrf, "Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}); r.StatusCode != 403 {
+		t.Errorf("origem cruzada: %d", r.StatusCode)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	e := newEnv(t)
+	r, _ := e.do(t, "GET", "/healthz", "", nil)
+	if !strings.Contains(r.Header.Get("Content-Security-Policy"), "default-src 'self'") || r.Header.Get("X-Frame-Options") != "DENY" {
+		t.Errorf("cabeçalhos de segurança ausentes: %v", r.Header)
+	}
+	if !strings.Contains(r.Header.Get("Cache-Control"), "no-store") {
+		t.Error("API/HTML devem ser no-store")
+	}
+}
+
+func TestScanThenCleanOnlyKnownItems(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	st := e.scan(t)
+	if st.State != "done" || st.Result == nil || len(st.Result.Items) != 2 {
+		t.Fatalf("scan: %+v", st)
+	}
+	var ids []string
+	for _, it := range st.Result.Items {
+		ids = append(ids, it.ID)
+	}
+	// ids inventados e caminhos nunca são aceitos
+	r, b := e.post(t, "/api/clean", `{"ids":["../../etc","inexistente"]}`)
+	if r.StatusCode != 200 || strings.Count(b, "item desconhecido") != 2 {
+		t.Errorf("ids inventados: %d %s", r.StatusCode, b)
+	}
+	r, b = e.post(t, "/api/clean", `{"ids":["`+ids[0]+`"]}`)
+	if r.StatusCode != 200 {
+		t.Fatalf("clean: %d %s", r.StatusCode, b)
+	}
+	var out struct {
+		Freed int64 `json:"freed"`
+	}
+	_ = json.Unmarshal([]byte(b), &out)
+	if out.Freed <= 0 {
+		t.Errorf("nada liberado: %s", b)
+	}
+	if _, err := os.Stat(filepath.Join(e.home, "Documentos", "tese.docx")); err != nil {
+		t.Fatal("arquivo do usuário foi apagado!")
+	}
+	_, b = e.do(t, "GET", "/api/scan", "", nil)
+	var after scanState
+	_ = json.Unmarshal([]byte(b), &after)
+	if len(after.Result.Items) != 1 {
+		t.Errorf("item limpo devia sair da lista: %d", len(after.Result.Items))
+	}
+	// limpar de novo o mesmo id: já não está no registro
+	if _, b = e.post(t, "/api/clean", `{"ids":["`+ids[0]+`"]}`); !strings.Contains(b, "item desconhecido") {
+		t.Errorf("reutilização de id: %s", b)
+	}
+}
+
+func TestCleanValidationAndConflicts(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	for _, body := range []string{`{}`, `{"ids":[]}`, `nao-json`} {
+		if r, _ := e.post(t, "/api/clean", body); r.StatusCode != 400 {
+			t.Errorf("%q: %d", body, r.StatusCode)
+		}
+	}
+	if r, _ := e.post(t, "/api/scan", `{"days":0}`); r.StatusCode != 400 {
+		t.Errorf("days=0: %d", r.StatusCode)
+	}
+	e.srv.mu.Lock()
+	e.srv.scan.State = "running"
+	e.srv.mu.Unlock()
+	if r, _ := e.post(t, "/api/scan", `{"days":30}`); r.StatusCode != 409 {
+		t.Errorf("scan concorrente: %d", r.StatusCode)
+	}
+	if r, _ := e.post(t, "/api/clean", `{"ids":["x"]}`); r.StatusCode != 409 {
+		t.Errorf("clean durante scan: %d", r.StatusCode)
+	}
+}
+
+func TestSystemDisks(t *testing.T) {
+	e := newEnv(t)
+	e.login(t)
+	_, b := e.do(t, "GET", "/api/system", "", nil)
+	if !strings.Contains(b, `"label":"t"`) {
+		t.Errorf("disks: %s", b)
+	}
+}
+
+var _ = context.Background
+
+func TestStaticAssetsServedWithTypes(t *testing.T) {
+	e := newEnv(t)
+	for path, want := range map[string]string{
+		"/static/app.css": "text/css", "/static/app.js": "text/javascript", "/static/icons.svg": "image/svg+xml",
+		"/static/fonts/plex-400.woff2": "font/woff2", "/static/favicon.svg": "image/svg+xml",
+	} {
+		r, _ := e.do(t, "GET", path, "", nil)
+		if r.StatusCode != 200 || !strings.HasPrefix(r.Header.Get("Content-Type"), want) {
+			t.Errorf("%s: %d %q (esperava %s)", path, r.StatusCode, r.Header.Get("Content-Type"), want)
+		}
+	}
+}
+
+func TestIndexHasNoInlineScriptOrStyle(t *testing.T) {
+	b, err := webFS.ReadFile("web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := strings.ToLower(string(b))
+	for _, bad := range []string{"style=", "<style", "onclick=", "javascript:"} {
+		if strings.Contains(h, bad) {
+			t.Errorf("index.html contém %q, incompatível com a CSP", bad)
+		}
+	}
+	if strings.Count(h, "<script") != 1 || !strings.Contains(h, `<script src="/static/app.js">`) {
+		t.Error("só o script externo é permitido")
+	}
+}
+
+func TestUIUsesTextContentForUntrustedData(t *testing.T) {
+	b, err := webFS.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(b)
+	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("} {
+		if strings.Contains(js, bad) {
+			t.Errorf("app.js usa %s: nomes de arquivo viriam sem escape", bad)
+		}
+	}
+}
