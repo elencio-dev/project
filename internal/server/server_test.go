@@ -303,7 +303,22 @@ func TestCloseFinishesCurrentItemAndStopsBeforeTheNext(t *testing.T) {
 	default:
 	}
 	close(release)
-	<-closed
+	// A página ainda consegue buscar o resultado, e só então Close volta.
+	var last cleanState
+	for last.State != "done" {
+		_, b := e.do(t, "GET", "/api/clean", "", nil)
+		if err := json.Unmarshal([]byte(b), &last); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !last.Closing || !last.Stopped || len(last.Results) != 1 {
+		t.Errorf("resultado entregue no encerramento: %+v", last)
+	}
+	select {
+	case <-closed:
+	case <-time.After(deliveryGrace / 2):
+		t.Fatal("Close devia voltar assim que o resultado é entregue")
+	}
 	if interrupted != nil {
 		t.Errorf("o item atual foi interrompido: %v", interrupted)
 	}
