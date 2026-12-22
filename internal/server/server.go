@@ -59,6 +59,8 @@ type scanState struct {
 type cleanResult struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
+	Group   string `json:"group,omitempty"` // projeto, para distinguir vários node_modules
+	Path    string `json:"path,omitempty"`
 	Bytes   int64  `json:"bytes"` // estimativa do escaneamento
 	Error   string `json:"error,omitempty"`
 	Partial bool   `json:"partial,omitempty"` // algo foi apagado, mas não tudo
@@ -72,10 +74,15 @@ type cleanState struct {
 	Estimated int64         `json:"estimated"` // soma das estimativas do que foi apagado
 	Freed     int64         `json:"freed"`     // quanto o espaço livre aumentou de verdade
 	Stopped   bool          `json:"stopped,omitempty"`
+	Closing   bool          `json:"closing,omitempty"` // o Faxina está encerrando
 }
 
 // ticketTTL é a validade do link entregue ao navegador na abertura automática.
 const ticketTTL = 2 * time.Minute
+
+// deliveryGrace é quanto Close espera a página buscar o resultado da última limpeza.
+// Abas em segundo plano só consultam cerca de uma vez por segundo.
+const deliveryGrace = 3 * time.Second
 
 // Server é o handler HTTP.
 type Server struct {
@@ -95,6 +102,9 @@ type Server struct {
 	ticket   string // token de uso único; vazio depois de usado
 	expires  time.Time
 	jobs     sync.WaitGroup // escaneamento ou limpeza em andamento
+
+	delivered     chan struct{} // fechado quando o resultado final é entregue durante o encerramento
+	deliveredOnce sync.Once
 }
 
 func randHex(n int) string {
@@ -123,7 +133,8 @@ func New(cfg Config) (*Server, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{cfg: cfg, token: randHex(24), session: randHex(24), csrf: randHex(24), index: t,
 		ctx: ctx, cancel: cancel, hosts: map[string]bool{}, registry: map[string]model.Item{},
-		scan: scanState{State: "idle", Days: 30}, cleaning: cleanState{State: "idle"}}, nil
+		scan: scanState{State: "idle", Days: 30}, cleaning: cleanState{State: "idle"},
+		delivered: make(chan struct{})}, nil
 }
 
 // Token é o segredo da URL de acesso, para mostrar só no terminal.
@@ -152,12 +163,21 @@ func (s *Server) validToken(t string) bool {
 }
 
 // Close cancela o escaneamento e espera a limpeza terminar o item atual. Os itens
-// seguintes não são apagados.
+// seguintes não são apagados. Se havia limpeza, dá tempo para a página mostrar o resultado:
+// o servidor HTTP deve continuar no ar até Close voltar.
 func (s *Server) Close() {
 	s.mu.Lock() // impede que uma operação comece entre o cancelamento e a espera
 	s.cancel()
+	cleaning := s.cleaning.State == "running"
 	s.mu.Unlock()
 	s.jobs.Wait()
+	if !cleaning {
+		return
+	}
+	select {
+	case <-s.delivered:
+	case <-time.After(deliveryGrace):
+	}
 }
 
 // begin reserva a única vaga de operação. Deve ser chamado com s.mu travado.
@@ -345,7 +365,11 @@ func (s *Server) cleanStatus(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	st := s.cleaning // Results só cresce por append: a cópia continua consistente
 	s.mu.Unlock()
+	st.Closing = s.ctx.Err() != nil
 	writeJSON(w, http.StatusOK, st)
+	if st.Closing && st.State == "done" {
+		s.deliveredOnce.Do(func() { close(s.delivered) })
+	}
 }
 
 // cleanStart valida o pedido e limpa em segundo plano: apagar muitos GB passa do
@@ -395,7 +419,7 @@ func (s *Server) runClean(ids []string, days int) {
 		s.cleaning.Current = it.Name
 		s.mu.Unlock()
 
-		res := cleanResult{ID: id, Name: it.Name, Bytes: it.Bytes}
+		res := cleanResult{ID: id, Name: it.Name, Group: it.Group, Path: it.Path, Bytes: it.Bytes}
 		if !ok {
 			res.Error = "item desconhecido: faça um novo escaneamento"
 		} else if err := cl.Remove(context.WithoutCancel(s.ctx), it, days); err != nil {

@@ -32,7 +32,11 @@
     var opt = { method: method, headers: {}, credentials: 'same-origin' };
     if (method !== 'GET') { opt.headers['X-CSRF'] = CSRF; opt.headers['Content-Type'] = 'application/json'; }
     if (body) opt.body = JSON.stringify(body);
-    return fetch(path, opt).then(function (r) {
+    return fetch(path, opt).catch(function () {
+      var e = new Error('O Faxina foi encerrado ou não responde. Abra-o de novo no terminal.');
+      e.offline = true;
+      throw e;
+    }).then(function (r) {
       if (!r.ok) return r.text().then(function (t) { throw new Error(t.trim() || ('Erro ' + r.status)); });
       return r.json();
     });
@@ -106,7 +110,17 @@
       }
     }).catch(fail);
   }
-  function fail(e) { setBusy(false); setStatus('Erro: ' + e.message, false); $('empty').hidden = state.items.length > 0; }
+  function fail(e) {
+    setBusy(false);
+    if (e.offline) { // a lista já não vale: não há servidor, e algo pode ter sido apagado
+      state.items = []; state.selected.clear();
+      $('results').hidden = true; $('bar').hidden = true; $('empty').hidden = true;
+      setStatus(e.message, false);
+      window.scrollTo(0, 0);
+      return;
+    }
+    setStatus('Erro: ' + e.message, false); $('empty').hidden = state.items.length > 0;
+  }
   function finishScan(st) {
     setBusy(false);
     state.items = st.result.items || []; state.notes = st.result.notes || []; state.total = st.result.total || 0;
@@ -260,10 +274,12 @@
     h.appendChild(el('div', 'big', fmt(res.freed)));
     h.appendChild(el('p', 'muted', touched ? 'a mais de espaço livre, medido no disco. Estimativa dos itens: ' + fmt(res.estimated) + '.' : 'Nada foi apagado.'));
     if (res.stopped) h.appendChild(el('p', 'muted', 'A limpeza foi interrompida; os itens restantes não foram tocados.'));
+    if (res.closing) h.appendChild(el('p', 'muted', 'O Faxina foi encerrado. Para escanear de novo, abra-o no terminal.'));
     d.appendChild(h);
     var ul = el('ul', 'res-list');
     (res.results || []).forEach(function (r) {
-      var li = el('li'); var l = el('span', null, r.name || r.id);
+      var li = el('li'); var l = el('span', null, (r.name || r.id) + (r.group ? ' · ' + r.group : ''));
+      if (r.group && r.path) l.appendChild(el('div', 'path', r.path));
       if (r.error) l.appendChild(el('div', 'err', r.error));
       li.appendChild(l); li.appendChild(el('span', 'size', r.partial ? 'em parte' : r.error ? 'não apagado' : '~' + fmt(r.bytes))); ul.appendChild(li);
     });
@@ -271,11 +287,12 @@
     var tip = el('div', 'callout'); tip.appendChild(icon('info'));
     tip.appendChild(document.createTextNode(' No WSL, o espaço volta ao Windows quando o disco virtual (VHDX) encolhe. Se o C: não mudar, feche o WSL (wsl --shutdown) e consulte a documentação do WSL sobre compactar o VHDX.'));
     d.appendChild(tip);
+    d.setAttribute('tabindex', '-1'); d.focus();
+    if (res.closing) return;
     var again = el('button', 'btn primary'); again.type = 'button';
     again.appendChild(icon('refresh-cw')); again.appendChild(document.createTextNode('Escanear de novo'));
     again.addEventListener('click', startScan);
     var row = el('div', 'dlg-actions'); row.appendChild(again); d.appendChild(row);
-    d.setAttribute('tabindex', '-1'); d.focus();
   }
 
   $('scan').addEventListener('click', startScan);

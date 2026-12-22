@@ -21,6 +21,8 @@
 - Pacotes de monorepos ativos apareciam como parados.
 - `--addr [::1]:0` gerava um link que não abria.
 - Ctrl+C interrompia a limpeza no meio de uma pasta e podia fechar o navegador.
+- Ao encerrar durante uma limpeza, a página mostra o resultado em vez de um erro com a lista antiga.
+- O resultado identifica o projeto de cada `node_modules`, `target` ou `.venv`.
 - Falhas parciais eram mostradas como "não apagado".
 - Leitura concorrente do resultado durante a limpeza.
 

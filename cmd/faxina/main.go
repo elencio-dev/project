@@ -191,7 +191,12 @@ func serve(args []string) error {
 	stop() // um segundo Ctrl+C encerra na hora
 	fmt.Fprintln(os.Stderr, "\nEncerrando; se houver limpeza em andamento, termino só o item atual. Ctrl+C de novo força a saída.")
 	srv.Close()
-	sh, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Close já esperou a limpeza e a entrega do resultado. O navegador mantém conexões
+	// abertas sem uso, que Shutdown esperaria por segundos: depois de um instante, corta.
+	sh, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	return hs.Shutdown(sh)
+	if err := hs.Shutdown(sh); err != nil {
+		return hs.Close()
+	}
+	return nil
 }
