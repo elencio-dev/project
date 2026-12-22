@@ -1,0 +1,12 @@
+name: Novo cache ou artefato
+description: Sugerir algo que o Faxina deveria encontrar
+labels: [enhancement]
+body:
+  - type: input
+    id: path
+    attributes: { label: Ferramenta e caminho, placeholder: "uv: ~/.cache/uv" }
+    validations: { required: true }
+  - type: textarea
+    id: recover
+    attributes: { label: "Como a ferramenta recria o conteúdo? Pode haver algo feito pelo usuário lá dentro?" }
+    validations: { required: true }

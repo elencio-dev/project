@@ -7,7 +7,11 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v7
@@ -15,15 +19,8 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: test -z "$(gofmt -l .)"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Calculadora JS (paridade com o Go)
-        run: node --test internal/web/static/calc.test.js
-      - name: Site estático
-        run: scripts/build-site.sh
       - run: go vet ./...
-      - run: go test -race -count=1 -coverprofile=coverage.out ./...
-      - run: go build ./...
+      - run: go test -race -count=1 ./...
+      - run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/faxina
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

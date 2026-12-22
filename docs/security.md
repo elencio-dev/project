@@ -1,33 +1,27 @@
 # Segurança
 
-Modelo de ameaça resumido para um serviço público com contas e dados financeiros de baixo volume.
+Uma ferramenta que apaga arquivos precisa ser difícil de enganar. Modelo de ameaça: **outra página no seu navegador, ou outro programa local, tentando acionar o Faxina**; e **erros do próprio programa** apagando o que não devia.
 
-| Risco | Mitigação | Teste |
-|---|---|---|
-| Palavras-passe expostas | bcrypt (custo 12), 10–72 caracteres | `TestRegistrationValidation…` |
-| Enumeração de contas | Mensagens genéricas no login/registo; hash falso para igualar tempo de resposta | `TestLoginAndLogout` |
-| Força bruta | Limite de 10 tentativas/min por IP em login e registo (429) | `TestLoginRateLimit` |
-| Roubo de sessão | Token de 256 bits, só o hash SHA-256 na BD; cookie `HttpOnly`, `SameSite=Lax`, `Secure` + HSTS em produção; expiração 14 dias | `TestSessionCookieFlags`, `TestTokenStoredHashedOnly` |
-| CSRF | Token por sessão em todos os POST autenticados (comparação em tempo constante) + `http.CrossOriginProtection` em qualquer POST (usa `Sec-Fetch-Site`, com *fallback* para `Origin`; origens extra só por `DEVIDO_ALLOWED_ORIGINS`) | `TestCSRFRequiredOnPost`, `TestCrossOriginPostRejected` |
-| XSS | `html/template` (escape automático), CSP `default-src 'self'` sem inline | `TestFullFlow…Escaping`, `TestSecurityHeaders` |
-| Clickjacking | `frame-ancestors 'none'`, `X-Frame-Options: DENY` | `TestSecurityHeaders` |
-| IDOR | Todas as consultas de faturas filtram por `user_id`; 404 para ids alheios | `TestUsersCannotAccessEachOthersInvoices`, `TestInvoiceCRUDAndOwnership` |
-| Injeção SQL | Apenas consultas parametrizadas | revisão + testes de BD |
-| Abuso de recursos | Corpo ≤ 64 KiB; timeouts de leitura/escrita/idle no servidor | — |
-| Cache de dados privados | `Cache-Control: no-store` fora de `/static` | `TestStaticServedWithoutNoStore` |
-| Fugas em logs | Registo só de método, caminho (sem query) e estado | revisão |
+## Contra apagar o que não deve
+- **Lista fechada**: caches só são apagados se o caminho for exatamente o de uma regra do catálogo (`catalog.Rules`).
+- **Artefatos de projeto** só se: nome em `{node_modules, target, .venv, venv}`; arquivo-prova ao lado (`package.json`, `Cargo.toml`/`pom.xml`, `pyvenv.cfg`); dentro das raízes escaneadas; **sem atividade recente, reconferido na hora de apagar**.
+- Recusa: caminho relativo ou não normalizado, `/`, o HOME, caminhos rasos, **links simbólicos**, itens fora do registro.
+- O cliente **só envia IDs**; caminhos nunca chegam do navegador.
+- Docker: `builder prune` para o build cache; containers e imagens são removidos um a um (`container rm`, `image rm`, sem forçar), só os vistos no escaneamento e que continuam parados ou sem uso; **volumes nunca**.
+- A pasta é renomeada antes de ser apagada. Sobras só são aceitas com o nome exato gerado pelo Faxina e dentro das pastas conhecidas.
+- Remoção sem lixeira: por isso a confirmação modal exige um aceite explícito.
 
-## Responsabilidades do operador
+## Contra acesso indevido
+- Escuta apenas em loopback (a CLI recusa outros endereços) e confere o cabeçalho `Host` (contra DNS rebinding).
+- Token aleatório na URL do terminal → cookie `HttpOnly`, `SameSite=Strict`.
+- O link passado ao navegador aparece nos argumentos do processo, visíveis a outros usuários. Por isso leva um token diferente, que vale uma vez e por 2 minutos. Resta uma janela curta: quem o usar antes do seu navegador entra, e você vê "link já usado". Em máquinas compartilhadas, prefira `--no-browser`.
+- Token CSRF em todo POST, mais `http.CrossOriginProtection`.
+- CSP estrita (`default-src 'self'`, sem script/estilo inline), `X-Frame-Options: DENY`, `no-store`.
+- Dados do disco entram na página por `textContent` (um teste proíbe `innerHTML` e similares).
+- Corpo de requisição limitado a 1 MiB.
 
-- Servir **apenas por HTTPS** (proxy reverso: Caddy, nginx…). Com `DEVIDO_SECURE_COOKIES=true`, sem HTTPS o login não funciona (por desenho).
-- O limitador usa `RemoteAddr`. Atrás de um proxy, defina `DEVIDO_CLIENT_IP_HEADER` com o cabeçalho que **o proxy define e sobrescreve** (ex.: `Fly-Client-IP`); nunca use um cabeçalho que o cliente possa forjar.
-- Faça cópias de segurança do ficheiro SQLite (`DEVIDO_DB`) e proteja o volume.
-- RGPD: a aplicação guarda nome e e-mail dos utilizadores e nomes de clientes/valores das faturas. Defina base legal, política de retenção e processo de apagamento (a eliminação do utilizador em cascata está na BD, mas **ainda não há ecrã de eliminação de conta** — ver roadmap).
+## Testes que garantem isso
+`internal/cleaner` (recusa de caminhos protegidos/symlinks/projetos ativos/ids falsos), `internal/server` (sem token, host estranho, sem CSRF, origem cruzada, reuso de ID, cabeçalhos), `internal/dockerinfo` (só o que foi escaneado, volumes nunca), `internal/projects` (provas e symlinks).
 
-## Limitações conhecidas
-
-- O limite de tentativas é em memória (por processo); não protege instalações com várias réplicas.
-- Sem verificação de e-mail, recuperação de senha nem 2FA.
-- Os pedidos de login/registo não levam token CSRF (não há sessão); a defesa é `SameSite=Lax` + verificação de `Origin`.
-
-Para reportar vulnerabilidades, abra um *security advisory* privado no repositório do GitHub.
+## Fora do modelo
+Um processo malicioso rodando como o seu usuário já pode apagar seus arquivos diretamente; o Faxina não tenta impedir isso. Para reportar, veja [SECURITY.md](../SECURITY.md).

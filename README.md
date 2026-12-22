@@ -1,67 +1,47 @@
-# Devido
+# Faxina
 
-Ferramenta web para **freelancers, MEIs e pequenas empresas cobrarem faturas atrasadas no Brasil**: calcula a multa e os juros de mora do seu contrato (em R$), indica a fase de cobrança de cada fatura e gera a mensagem certa, pronta para copiar, enviar pelo WhatsApp ou abrir no e-mail.
+[![ci](https://github.com/elencio-dev/project/actions/workflows/ci.yml/badge.svg)](https://github.com/elencio-dev/project/actions/workflows/ci.yml)
 
-- Independente de ERP: cadastre as faturas em segundos.
-- Dinheiro em **centavos inteiros** (sem erro de ponto flutuante), cálculo testado em Go e JavaScript com os mesmos vetores.
-- Binário único, SQLite embutido (sem CGO), HTML renderizado no servidor (sem build de frontend).
-- Poppins e ícones Lucide servidos localmente: sem CDN, sem rastreamento, CSP estrita.
-- Segurança por padrão: sessões, CSRF, CSP estrita, bcrypt, limite de tentativas.
+Ferramenta local para **liberar espaço em disco no seu ambiente de desenvolvimento** (WSL/Linux/macOS). Ela encontra o que a sua máquina acumula sem você perceber (caches do npm, pip, Go, Playwright, `node_modules` e `target` de projetos parados, lixo do Docker), mostra o quanto cada item ocupa e **só apaga o que você marcar e confirmar**.
 
-> **Estado:** MVP. A demanda de mercado é uma hipótese inferida de pesquisa; leia [docs/research.md](docs/research.md) antes de investir mais. Não constitui aconselhamento jurídico.
+![Faxina](docs/screenshot.png)
 
-## Início rápido
+## Por que existe
 
-Requisitos: Go 1.26+ (ou Docker).
+No WSL, o disco virtual do Linux cresce sem parar e o Windows (`C:`) fica sem espaço. Num notebook real, o diagnóstico foi: `C:` a 93% de uso, ~29 GB só de caches, ~20 GB de imagens Docker recuperáveis e dezenas de `node_modules` de projetos antigos. Quase tudo regenerável, mas ninguém lembra de limpar. Veja o [PRD](docs/prd.md).
 
-```bash
-make run          # http://127.0.0.1:8080 (cookies não-Secure, só para desenvolvimento)
-make test         # testes com -race
-```
+## Uso
 
-Com Docker:
+Requisitos: Go 1.26+.
 
 ```bash
-docker build -t devido .
-docker run --rm -p 8080:8080 -v devido-data:/data -e DEVIDO_SECURE_COOKIES=false devido
+go run ./cmd/faxina scan        # lista o que pode ser liberado; NÃO apaga nada
+go run ./cmd/faxina             # abre a interface web local no navegador (--no-browser para só imprimir o link)
 ```
 
-Em produção, sirva **sempre por HTTPS** (proxy reverso) e deixe `DEVIDO_SECURE_COOKIES=true` (padrão).
+Ou compile um binário único: `make build` (gera `bin/faxina`, sem CGO).
 
-## Publicar
+Na interface: escolha há quantos dias um projeto está parado, clique em **Escanear**, marque os itens (há o atalho **Selecionar seguros**) e confirme na caixa de diálogo.
 
-- **Site + calculadora grátis:** GitHub Pages (`site/`), publicado por GitHub Actions.
-- **Aplicação (Go + SQLite):** Docker / Fly.io (região São Paulo), ver [docs/deploy.md](docs/deploy.md).
+## Segurança em uma frase
 
-## Configuração
-
-| Variável | Padrão | Descrição |
-|---|---|---|
-| `DEVIDO_ADDR` | `127.0.0.1:8080` | Endereço de escuta |
-| `DEVIDO_DB` | `devido.db` | Arquivo SQLite |
-| `DEVIDO_SECURE_COOKIES` | `true` | Cookie `Secure` + HSTS (exige HTTPS) |
-| `DEVIDO_ALLOW_REGISTRATION` | `true` | Permite criar contas novas |
-| `DEVIDO_ALLOWED_ORIGINS` | — | Origens extras aceitas em POST (vírgulas), ex.: o site no GitHub Pages. Em desenvolvimento, `localhost`/`127.0.0.1`/`[::1]` já são aceitos |
-| `DEVIDO_CLIENT_IP_HEADER` | — | Cabeçalho do proxy com o IP real (ex.: `Fly-Client-IP`), para o limite de tentativas |
-
-Multa e juros **não** são configuração do servidor: cada fatura guarda os do seu contrato (padrão sugerido: 2% e 1% ao mês).
-
-## Como funciona o cálculo
-
-- `multa = valor × multa%`, cobrada uma única vez quando há atraso.
-- `juros = valor × juros%/mês × dias ÷ 30` (juros simples pro rata die), ambos arredondados ao centavo (meio para cima), contando a partir do dia seguinte ao vencimento.
-
-Exemplo: R$ 1.000,00 com 29 dias de atraso, 2% e 1% ao mês: multa R$ 20,00 + juros R$ 9,67 = **R$ 1.029,67**. Detalhes e limitações em [docs/architecture.md](docs/architecture.md).
+O Faxina só apaga caminhos que ele mesmo achou e **revalidou no momento de apagar**; a interface só envia IDs, nunca caminhos. Detalhes e testes em [docs/security.md](docs/security.md).
 
 ## Documentação
 
-- [Pesquisa de mercado e base legal](docs/research.md)
-- [Arquitetura e decisões técnicas](docs/architecture.md)
+- [PRD (problema, escopo, decisões)](docs/prd.md)
+- [Arquitetura](docs/architecture.md)
 - [Segurança](docs/security.md)
 - [Design e UX](docs/design.md)
-- [Publicar](docs/deploy.md)
-- [Guia de uso](docs/usage.md)
-- [Roadmap](docs/roadmap.md)
-- [Contribuir e fluxo Git](CONTRIBUTING.md)
+- [Guia de uso e do que cada item significa](docs/usage.md)
+- [Mudanças](CHANGELOG.md)
 
-Licenças de terceiros: Poppins (SIL OFL 1.1) e Lucide (ISC) em [third_party/](third_party/).
+## Contribuir
+
+Contribuições são bem-vindas: comece pelo [guia de contribuição](CONTRIBUTING.md), que explica como testar sem risco e como adicionar um cache. Falhas de segurança: [SECURITY.md](SECURITY.md).
+
+## Licença
+
+Veja [LICENSE](LICENSE).
+
+Licenças de terceiros (IBM Plex Sans e JetBrains Mono, SIL OFL; Lucide, ISC) em [third_party/](third_party/).

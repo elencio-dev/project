@@ -1,60 +1,38 @@
 # Arquitetura
 
 ```
-cmd/devido            ponto de entrada: configuração por env, arranque/paragem graciosa
-internal/latepay      multa, juros de mora e estágios de cobrança (puro, sem I/O)
-internal/letters      modelos de mensagens PT-BR/EN por estágio
-internal/store        SQLite: usuários, sessões, faturas (consultas parametrizadas)
-internal/web          HTTP: rotas, middleware de segurança, templates e estáticos embutidos
-                      (static/calc.js é a versão JS do cálculo, testada contra os mesmos vetores do Go)
-site/                 landing estática + calculadora (GitHub Pages)
+cmd/faxina            CLI: serve (interface web) e scan (somente leitura)
+internal/model        tipos partilhados (Item, Kind, Risk)
+internal/sizer        medição de espaço real (blocos, hardlinks, sem seguir symlinks)
+internal/catalog      lista fechada de caches conhecidos + IDs estáveis
+internal/projects     detecção de node_modules/target/.venv e inatividade do projeto
+internal/dockerinfo   uso do Docker e 3 limpezas fixas, por ID visto no escaneamento
+internal/trash        nomes das pastas em remoção (sobras reconhecíveis)
+internal/scanner      orquestra as fontes, mede em paralelo, ordena e totaliza
+internal/cleaner      remoção com revalidação (única parte que apaga)
+internal/sysinfo      uso dos discos (/ e /mnt/<letra>)
+internal/server       HTTP local + interface embutida (HTML/CSS/JS, fontes, ícones)
+internal/humanize     formatação de tamanhos
 ```
 
-## Decisões e porquê
+Fluxo: `scanner` → itens com ID → `server` guarda no registro → o navegador envia só IDs → `cleaner` revalida, renomeia a pasta e só então apaga.
 
+## Decisões
 | Decisão | Motivo |
 |---|---|
-| **Go**, biblioteca padrão (`net/http`, `html/template`) | Binário único e estático, poucas dependências, baixa superfície de ataque, fácil de testar com `httptest` |
-| **SQLite** (`modernc.org/sqlite`, Go puro) | Sem CGO ⇒ cross-compile e imagem `scratch`/distroless; ideal para um serviço pequeno. Migrar para Postgres é uma troca localizada em `internal/store` |
-| **HTML no servidor**, sem SPA | Menos código, sem cadeia de build/npm, CSP estrita sem `unsafe-inline`; um único `app.js` pequeno |
-| **Centavos inteiros** + `math/big` no cálculo | Dinheiro não pode usar `float`; `big` elimina overflow para valores até 10^11 centavos |
-| **Sessões no servidor** (token aleatório, só o hash na BD) | Revogação imediata (logout/expiração) e nenhum segredo recuperável de um dump da BD |
-| **Domínio isolado** (`latepay`, `letters`) | Regras de cobrança testáveis sem HTTP nem BD |
+| Biblioteca padrão apenas (`go.mod` sem dependências) | Menos superfície de ataque; fácil de auditar uma ferramenta que apaga arquivos |
+| `Blocks*512`; arquivo com hardlinks só conta se todos os links estão na pasta | Apagar um link não libera nada enquanto houver outro (store do pnpm) |
+| Escaneamento e limpeza assíncronos, com polling | Podem levar minutos; a UI mostra progresso e sobrevive a um recarregamento |
+| Renomear antes de apagar | Uma interrupção nunca deixa um `node_modules` ou `.venv` pela metade; a sobra volta a ser listada |
+| Espaço liberado medido no disco | A estimativa pode falhar; o total final é a diferença real de espaço livre |
+| Ctrl+C espera o item atual | Os itens seguintes não são tocados; um segundo Ctrl+C força a saída |
+| Registro de itens no servidor | O cliente não envia caminhos: não há como pedir para apagar `~/Documentos` |
+| `cleaner` separado e com testes de recusa | A parte perigosa fica pequena, isolada e muito testada |
+| Interface via `embed` | Um arquivo só para distribuir |
 
-## Cálculo (internal/latepay)
-
-- `multa = round_half_up(valor × multaBP / 10 000)`, só quando `dias > 0`.
-- `juros = round_half_up(valor × jurosMensaisBP × dias / (10 000 × 30))` (simples, pro rata die, mês de 30 dias).
-- Os dias contam a partir do dia **seguinte** ao vencimento; hora e fuso são ignorados (datas em UTC).
-- Taxas em pontos-base inteiros, de 0 a 100% (10 000 bp). Cada fatura guarda as suas (`multa_bp`, `juros_bp`); padrão 200 e 100.
-- Estágios: 1–6 dias cordial · 7–20 firme · 21+ formal.
-
-### Limitações conhecidas (deliberadas no MVP)
-
-- Só **BRL**. A aplicação não distingue cliente pessoa jurídica de consumidor (o CDC limita a multa a 2% para consumidor).
-- **Sem correção monetária** (IPCA) e **sem taxa legal** (Selic − IPCA, art. 406 do Código Civil na redação da Lei 14.905/2024): esses índices mudam todo mês e a conta só vale quando o contrato é omisso. Evolução possível: tabela de índices (ver roadmap).
-- Juros simples. Contratos com juros compostos ou capitalização não são cobertos.
-- Não envia mensagens: gera o texto para copiar, WhatsApp ou e-mail.
-- Fuso: todas as datas são tratadas como UTC.
-
-## Dados
-
-`users` (e-mail único em minúsculas), `sessions` (hash SHA-256 do token, CSRF, expiração), `invoices` (`amount_cents > 0`, `multa_bp`/`juros_bp` entre 0 e 10 000, datas ISO, `paid_at` nulo se por pagar). Chaves estrangeiras com `ON DELETE CASCADE`; WAL ativo.
-
-## Rotas
-
-| Método | Caminho | Auth | Descrição |
-|---|---|---|---|
-| GET | `/`, `/login`, `/register` | não | páginas públicas |
-| POST | `/login`, `/register` | não | autenticação (limite de tentativas por IP) |
-| POST | `/logout` | sim + CSRF | termina a sessão |
-| GET | `/invoices?f=late\|open\|paid`, `/invoices/new` | sim | painel (com filtros) e formulário |
-| POST | `/invoices/new` | sim + CSRF | cria fatura |
-| POST | `/invoices/demo` | sim + CSRF | cria 3 faturas de exemplo (só se a conta estiver vazia) |
-| POST | `/invoices/{id}/paid` · `/delete` | sim + CSRF | só sobre faturas do próprio usuário |
-| GET | `/invoices/{id}/letter?lang=pt\|en` | sim | mensagem do estágio atual (com links de WhatsApp e e-mail) |
-| GET | `/healthz` | não | verificação de saúde (ping à BD) |
-
-## Testes
-
-`go test -race ./...` cobre: multa e juros (valores conhecidos, arredondamento, limites), migração do banco, datas, mensagens, isolamento entre usuários na BD e no HTTP, expiração de sessões, CSRF, origem cruzada, XSS (escape), flags do cookie, limite de tentativas, validação de formulários e `healthz`.
+## Limitações conhecidas
+- Unix apenas (`syscall.Stat_t`/`Statfs`).
+- Não detecta se um cache está em uso agora (reporta o erro da remoção).
+- A heurística de "projeto parado" usa os arquivos do projeto (até 20 mil; pastas ocultas internas não contam) e o git do repositório, inclusive o da raiz de um monorepo. Um `.git` no próprio HOME é ignorado.
+- Outros programas usando o disco durante a limpeza afetam o espaço liberado medido. Com o Docker Desktop, cujo disco é separado, a liberação pode não aparecer.
+- A estimativa do Docker vem do próprio Docker (unidades decimais).

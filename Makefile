@@ -1,24 +1,21 @@
-.PHONY: run test test-js site check build docker
+.PHONY: run scan test build check icons
 
-run:
-	DEVIDO_SECURE_COOKIES=false go run ./cmd/devido
+run: ## abre a interface web local
+	go run ./cmd/faxina
+
+scan: ## lista o que pode ser liberado, sem apagar nada
+	go run ./cmd/faxina scan
 
 test:
 	go test -race -count=1 ./...
 
-test-js:
-	node --test internal/web/static/calc.test.js
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/faxina ./cmd/faxina
 
-site:
-	APP_URL=$(APP_URL) scripts/build-site.sh
-
-check: test-js
-	@test -z "$$(gofmt -l .)" || (gofmt -l . && echo "gofmt: ficheiros por formatar" && exit 1)
+check: ## o mesmo que a CI
+	test -z "$$(gofmt -l .)"
 	go vet ./...
 	go test -race -count=1 ./...
 
-build:
-	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/devido ./cmd/devido
-
-docker:
-	docker build -t devido .
+icons: ## regenera o sprite (precisa do pacote npm lucide-static extraído em $(LUCIDE))
+	python3 scripts/build-icons.py $(LUCIDE)

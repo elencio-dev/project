@@ -1,6 +1,5 @@
-bin/
-*.db
-*.db-*
-.env
+/bin/
+/dist/
+*.test
 coverage.out
-dist/
+.DS_Store
