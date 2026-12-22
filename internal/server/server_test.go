@@ -37,7 +37,7 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	home := t.TempDir()
 	fill(t, filepath.Join(home, ".npm", "_cacache", "a"), 2<<20)
-	fill(t, filepath.Join(home, ".cache", "pip", "b"), 1<<20)
+	fill(t, filepath.Join(home, ".gradle", "caches", "b"), 1<<20)
 	fill(t, filepath.Join(home, "Documentos", "tese.docx"), 1<<20)
 	srv, err := New(Config{Home: home, Roots: []string{home}, Disks: func() []sysinfo.Disk { return []sysinfo.Disk{{Label: "t", Total: 100, Used: 40, Free: 60}} }})
 	if err != nil {

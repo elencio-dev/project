@@ -24,8 +24,8 @@ func fill(t *testing.T, p string, n int) {
 func TestScanCombinesSourcesAndSorts(t *testing.T) {
 	home := t.TempDir()
 	fill(t, filepath.Join(home, ".npm", "_cacache", "a"), 3<<20)
-	fill(t, filepath.Join(home, ".cache", "pip", "b"), 1<<20)
-	fill(t, filepath.Join(home, ".cache", "go-build", "tiny"), 10) // abaixo do mínimo
+	fill(t, filepath.Join(home, ".gradle", "caches", "b"), 1<<20)
+	fill(t, filepath.Join(home, "go", "pkg", "mod", "tiny"), 10) // abaixo do mínimo
 	proj := filepath.Join(home, "work", "velho")
 	fill(t, filepath.Join(proj, "package.json"), 2)
 	fill(t, filepath.Join(proj, "package-lock.json"), 2)
